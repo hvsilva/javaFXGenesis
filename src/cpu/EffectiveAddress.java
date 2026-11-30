@@ -101,6 +101,7 @@ public record EffectiveAddress(
             case ABS_LONG -> writeToMemory(extensionValue, masked, size, bus);
 
             case IMMEDIATE -> throw new IllegalStateException("Não é possível escrever em modo Imediato.");
+		default -> throw new IllegalArgumentException("Unexpected value: " + mode);
         }
     }
 
