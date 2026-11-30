@@ -52,4 +52,10 @@ public class Memory implements MemoryBus {
             addr += 2;
         }
     }
+    
+    public void clearRange(int startAddress, int endAddress) {
+        for (int addr = startAddress; addr < endAddress; addr++) {
+            writeByte(addr, 0x00);
+        }
+    }
 }

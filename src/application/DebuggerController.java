@@ -1,13 +1,18 @@
 package application;
 
+import java.io.File;
+import java.io.IOException;
+import java.util.HashSet;
+import java.util.Set;
 
 import cpu.CPU68000;
 import cpu.InstructionDecoder;
 import cpu.RegisterBank;
 import cpu.StatusRegister;
+import debugger.BinaryLoader;
+import debugger.BinaryLoader.LoadResult;
+import debugger.MiniAssembler;
 import instruction.Instruction;
-import java.util.HashSet;
-import java.util.Set;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
@@ -16,16 +21,22 @@ import javafx.scene.control.Button;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.TabPane;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableRow;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
+import javafx.stage.FileChooser;
 import memory.Memory;
 
 public class DebuggerController {
 
     private static final int START_ADDRESS = 0x000400;
+
+    @FXML private TabPane leftTabPane;
+    @FXML private TextArea txtSourceCode;
+    @FXML private Button btnAssemble;
 
     @FXML private TextField txtSearchAddress;
     @FXML private ComboBox<String> cmbSyntax;
@@ -52,9 +63,41 @@ public class DebuggerController {
 
     private Memory memory;
     private CPU68000 cpu;
+    private final MiniAssembler assembler = new MiniAssembler();
+    private int loadedInstructionCount = 5;
     private final Set<Integer> breakpoints = new HashSet<>();
     private final ObservableList<DisasmRow> disasmRows = FXCollections.observableArrayList();
+    
+ // Campos adicionais na classe DebuggerController:
+    @FXML private Button btnOpenBinary;
 
+    private final BinaryLoader binaryLoader = new BinaryLoader();
+    private int currentProgramStart = START_ADDRESS;
+    private File loadedBinaryFile = null;
+
+//    @FXML
+//    public void initialize() {
+//        cmbSyntax.setItems(FXCollections.observableArrayList("Motorola", "MIT"));
+//        cmbSyntax.getSelectionModel().selectFirst();
+//
+//        setupDisassemblyTable();
+//
+//        memory = new Memory(64 * 1024);
+//        cpu = new CPU68000(memory);
+//
+//        // Código inicial já preenchido no editor para teste imediato
+//        txtSourceCode.setText("""
+//                ; Teste básico Motorola 68000
+//                MOVEQ   #10, D0
+//                MOVEQ   #20, D1
+//                ADD.L   D0, D1
+//                SUB.L   D0, D1
+//                STOP    #$2700
+//                """);
+//
+//        handleAssemble();
+//    }
+    
     @FXML
     public void initialize() {
         cmbSyntax.setItems(FXCollections.observableArrayList("Motorola", "MIT"));
@@ -65,8 +108,41 @@ public class DebuggerController {
         memory = new Memory(64 * 1024);
         cpu = new CPU68000(memory);
 
-        loadDemoProgram();
-        handleReset();
+        // Configura apenas os vetores de reset padrão ($000000 = Pilha, $000004 = PC inicial)
+        memory.writeLong(0x000000, 0x0000FF00);
+        memory.writeLong(0x000004, START_ADDRESS);
+
+        cpu.reset();
+        refreshUI();
+        leftTabPane.getSelectionModel().select(0); // Abre direto no Assembly Editor vazio
+    }
+
+    @FXML
+    private void handleAssemble() {
+        try {
+            // Limpa área do programa anterior na memória
+            for (int addr = START_ADDRESS; addr < START_ADDRESS + 256; addr += 2) {
+                memory.writeWord(addr, 0x0000);
+            }
+
+            // Configura vetores de reset
+            memory.writeLong(0x000000, 0x00202208);
+            memory.writeLong(0x000004, START_ADDRESS);
+
+            int wordCount = assembler.assembleAndLoad(txtSourceCode.getText(), memory, START_ADDRESS);
+            loadedInstructionCount = Math.max(wordCount, 6);
+
+            breakpoints.clear();
+            handleReset();
+            lblStatusMessage.setText(String.format("Assembled %d words at $%06X", wordCount, START_ADDRESS));
+            lblStatusMessage.setStyle("-fx-text-fill: #1a7f37; -fx-font-weight: bold;");
+
+            // Alterna automaticamente para a aba Program (Disassembly) para acompanhar a execução
+            leftTabPane.getSelectionModel().select(1);
+        } catch (IllegalArgumentException ex) {
+            lblStatusMessage.setText("Syntax Error: " + ex.getMessage());
+            lblStatusMessage.setStyle("-fx-text-fill: #cf222e; -fx-font-weight: bold;");
+        }
     }
 
     private void setupDisassemblyTable() {
@@ -77,7 +153,6 @@ public class DebuggerController {
 
         tblDisassembly.setItems(disasmRows);
 
-        // Destaque visual: azul para PC atual, vermelho para Breakpoint
         tblDisassembly.setRowFactory(tv -> {
             TableRow<DisasmRow> row = new TableRow<>() {
                 @Override
@@ -95,7 +170,6 @@ public class DebuggerController {
                 }
             };
 
-            // Duplo clique na linha ativa/desativa Breakpoint
             row.setOnMouseClicked(event -> {
                 if (event.getClickCount() == 2 && !row.isEmpty()) {
                     int addr = row.getItem().address();
@@ -106,25 +180,12 @@ public class DebuggerController {
                         breakpoints.add(addr);
                         lblStatusMessage.setText(String.format("Breakpoint set at $%06X", addr));
                     }
+                    lblStatusMessage.setStyle("-fx-text-fill: #333333; -fx-font-weight: bold;");
                     refreshUI();
                 }
             });
             return row;
         });
-    }
-
-    private void loadDemoProgram() {
-        memory.writeLong(0x000000, 0x00202208); // SSP inicial
-        memory.writeLong(0x000004, START_ADDRESS); // PC inicial
-
-        memory.loadWords(
-                START_ADDRESS,
-                0x700A,         // MOVEQ   #10, D0
-                0x7214,         // MOVEQ   #20, D1
-                0xD280,         // ADD.L   D0, D1
-                0x9280,         // SUB.L   D0, D1
-                0x4E72, 0x2700  // STOP    #$2700
-        );
     }
 
     @FXML
@@ -137,17 +198,20 @@ public class DebuggerController {
         Instruction instr = cpu.step();
 
         if (instr != null) {
-            txtTrace.appendText(String.format(
-                    "%06X  %-10s  %-18s | D0=%08X D1=%08X SR=%04X%n",
+        	txtTrace.appendText(String.format(
+                    "%06X  %-10s  %-18s | D0=%08X  D1=%08X  D2=%08X  D3=%08X  SR=%04X%n",
                     pcBefore,
                     formatDataWords(pcBefore, instr.byteLength()),
                     formatAssembly(instr),
                     cpu.getRegisters().getD(0),
                     cpu.getRegisters().getD(1),
+                    cpu.getRegisters().getD(2),
+                    cpu.getRegisters().getD(3),
                     cpu.getStatusRegister().getValue()
             ));
         }
 
+        lblStatusMessage.setStyle("-fx-text-fill: #333333; -fx-font-weight: bold;");
         lblStatusMessage.setText(cpu.isStopped() ? "CPU Halted (STOP)" : "Single step executed");
         refreshUI();
     }
@@ -158,8 +222,8 @@ public class DebuggerController {
         int steps = 0;
 
         while (!cpu.isStopped() && steps < safetyLimit) {
-            // Se já executou pelo menos 1 passo e bateu num breakpoint, pausa
             if (steps > 0 && breakpoints.contains(cpu.getRegisters().getPC())) {
+                lblStatusMessage.setStyle("-fx-text-fill: #cf222e; -fx-font-weight: bold;");
                 lblStatusMessage.setText(String.format("Breakpoint reached at $%06X", cpu.getRegisters().getPC()));
                 refreshUI();
                 return;
@@ -171,10 +235,28 @@ public class DebuggerController {
 
     @FXML
     private void handleReset() {
+        if (loadedBinaryFile != null) {
+            try {
+                LoadResult result = binaryLoader.load(loadedBinaryFile.toPath(), memory, START_ADDRESS);
+                currentProgramStart = result.entryPoint();
+            } catch (IOException ignored) {
+            }
+        } else {
+            currentProgramStart = START_ADDRESS;
+            memory.clearRange(0x000420, 64 * 1024);
+            try {
+                memory.clearRange(START_ADDRESS, 0x000420);
+                int wordCount = assembler.assembleAndLoad(txtSourceCode.getText(), memory, START_ADDRESS);
+                loadedInstructionCount = Math.max(wordCount, 6);
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+
         cpu.reset();
         cpu.getRegisters().setUSP(0x00231390);
         txtTrace.clear();
-        lblStatusMessage.setText("CPU Reset (Double-click a row to toggle Breakpoint)");
+        lblStatusMessage.setStyle("-fx-text-fill: #333333; -fx-font-weight: bold;");
+        lblStatusMessage.setText(String.format("CPU Reset (PC=$%06X)", currentProgramStart));
         refreshUI();
     }
 
@@ -230,9 +312,9 @@ public class DebuggerController {
     private void rebuildDisassemblyRows(int currentPc) {
         disasmRows.clear();
         InstructionDecoder decoder = new InstructionDecoder();
-        int addr = START_ADDRESS;
+        int addr = currentProgramStart;
 
-        for (int i = 0; i < 8; i++) {
+        for (int i = 0; i < loadedInstructionCount; i++) {
             Instruction instr = decoder.decode(addr, memory);
             boolean isBp = breakpoints.contains(addr);
             boolean isCurrent = (addr == currentPc && !cpu.isStopped());
@@ -252,7 +334,8 @@ public class DebuggerController {
 
     private void updateMemoryDump() {
         StringBuilder sb = new StringBuilder();
-        for (int addr = START_ADDRESS; addr < START_ADDRESS + 64; addr += 16) {
+        int dumpStart = (currentProgramStart >= 0x000400) ? 0x000400 : 0x000000;
+        for (int addr = dumpStart; addr < dumpStart + 96; addr += 16) {
             sb.append(String.format("%06X: ", addr));
             for (int offset = 0; offset < 16; offset += 2) {
                 sb.append(String.format("%04X ", memory.readWord(addr + offset)));
@@ -263,17 +346,27 @@ public class DebuggerController {
     }
 
     private String formatDataWords(int addr, int byteLength) {
-        if (byteLength == 4) {
-            return String.format("%04X %04X", memory.readWord(addr), memory.readWord(addr + 2));
+        StringBuilder sb = new StringBuilder();
+        for (int offset = 0; offset < byteLength; offset += 2) {
+            if (offset > 0) sb.append(" ");
+            sb.append(String.format("%04X", memory.readWord(addr + offset)));
         }
-        return String.format("%04X", memory.readWord(addr));
+        return sb.toString();
     }
 
     private String formatAssembly(Instruction instr) {
+        String suffix = switch (instr.size()) {
+            case BYTE -> ".b";
+            case WORD -> ".w";
+            case LONG -> ".l";
+        };
         return switch (instr.type()) {
-            case MOVEQ -> String.format("moveq   #$%x, D%d", instr.immediate() & 0xFF, instr.destReg());
-            case ADD_L_DN_TO_DN -> String.format("add.l   D%d, D%d", instr.sourceReg(), instr.destReg());
-            case SUB_L_DN_TO_DN -> String.format("sub.l   D%d, D%d", instr.sourceReg(), instr.destReg());
+            case NOP -> "nop";
+            case MOVEQ -> String.format("moveq   #$%x, %s", instr.immediate() & 0xFF, instr.destination().toAssembly(instr.size()));
+            case MOVE -> String.format("move%-3s %s, %s", suffix, instr.source().toAssembly(instr.size()), instr.destination().toAssembly(instr.size()));
+            case MOVEA -> String.format("movea%-2s %s, %s", suffix, instr.source().toAssembly(instr.size()), instr.destination().toAssembly(instr.size()));
+            case ADD_L_DN_TO_DN -> String.format("add.l   %s, %s", instr.source().toAssembly(instr.size()), instr.destination().toAssembly(instr.size()));
+            case SUB_L_DN_TO_DN -> String.format("sub.l   %s, %s", instr.source().toAssembly(instr.size()), instr.destination().toAssembly(instr.size()));
             case STOP -> String.format("stop    #$%04x", instr.immediate());
             case ILLEGAL -> String.format("dc.w    $%04x", instr.opcode());
         };
@@ -288,4 +381,51 @@ public class DebuggerController {
             boolean hasBreakpoint,
             boolean isCurrentPc
     ) {}
+    
+    @FXML
+    private void handleOpenBinary() {
+        FileChooser fileChooser = new FileChooser();
+        fileChooser.setTitle("Abrir Binário Motorola 68000");
+        fileChooser.getExtensionFilters().addAll(
+                new FileChooser.ExtensionFilter("Binários 68000 (*.bin, *.68k)", "*.bin", "*.68k"),
+                new FileChooser.ExtensionFilter("Todos os Arquivos (*.*)", "*.*")
+        );
+
+        File selectedFile = fileChooser.showOpenDialog(btnOpenBinary.getScene().getWindow());
+        if (selectedFile == null) {
+            return;
+        }
+
+        try {
+            LoadResult result = binaryLoader.load(selectedFile.toPath(), memory, START_ADDRESS);
+            loadedBinaryFile = selectedFile;
+            currentProgramStart = result.entryPoint();
+            loadedInstructionCount = Math.max(result.bytesLoaded() / 2, 8);
+
+            breakpoints.clear();
+            cpu.reset();
+            txtTrace.clear();
+            txtSourceCode.setText(String.format(
+                    "; Arquivo carregado: %s (%d bytes)%n; Endereço base: $%06X | Entry Point (PC): $%06X%n",
+                    selectedFile.getName(),
+                    result.bytesLoaded(),
+                    result.baseAddress(),
+                    result.entryPoint()
+            ));
+
+            lblStatusMessage.setStyle("-fx-text-fill: #1a7f37; -fx-font-weight: bold;");
+            lblStatusMessage.setText(String.format(
+                    "Loaded %s (%d bytes) -> PC=$%06X",
+                    selectedFile.getName(),
+                    result.bytesLoaded(),
+                    result.entryPoint()
+            ));
+
+            leftTabPane.getSelectionModel().select(1); // Mostra o disassembly carregado
+            refreshUI();
+        } catch (IOException | IllegalArgumentException ex) {
+            lblStatusMessage.setStyle("-fx-text-fill: #cf222e; -fx-font-weight: bold;");
+            lblStatusMessage.setText("Load Error: " + ex.getMessage());
+        }
+    }
 }

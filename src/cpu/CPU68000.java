@@ -41,7 +41,7 @@ public class CPU68000 {
         int currentPc = registers.getPC();
         Instruction instruction = decoder.decode(currentPc, bus);
         registers.advancePC(instruction.byteLength());
-        stopped = executor.execute(instruction, registers);
+        stopped = executor.execute(instruction, registers, bus);
 
         return instruction;
     }

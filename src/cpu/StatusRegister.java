@@ -79,4 +79,12 @@ public class StatusRegister {
         setFlag(FLAG_C, borrow);
         setFlag(FLAG_X, borrow);
     }
+    
+    public void updateLogicFlags(int result, instruction.OperandSize size) {
+        int masked = result & size.getMask();
+        setFlag(FLAG_N, (masked & size.getSignBit()) != 0);
+        setFlag(FLAG_Z, masked == 0);
+        setFlag(FLAG_V, false);
+        setFlag(FLAG_C, false);
+    }
 }

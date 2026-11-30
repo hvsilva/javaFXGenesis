@@ -1,7 +1,9 @@
 package cpu;
 
+import instruction.AddressingMode;
 import instruction.Instruction;
 import instruction.InstructionType;
+import instruction.OperandSize;
 import memory.MemoryBus;
 
 public class InstructionDecoder {
@@ -9,34 +11,108 @@ public class InstructionDecoder {
     public Instruction decode(int pc, MemoryBus bus) {
         int opcode = bus.readWord(pc);
 
-        // 1. STOP #$xxxx -> 0100 1110 0111 0010 ($4E72) + palavra imediata de 16 bits
+        // NOP -> $4E71
+        if (opcode == 0x4E71) {
+            return new Instruction(InstructionType.NOP, OperandSize.WORD, opcode, null, null, 0, 2);
+        }
+
+        // STOP #$xxxx -> $4E72
         if (opcode == 0x4E72) {
             int immediateSr = bus.readWord(pc + 2);
-            return new Instruction(InstructionType.STOP, opcode, 0, 0, immediateSr, 4);
+            return new Instruction(InstructionType.STOP, OperandSize.WORD, opcode, null, null, immediateSr, 4);
         }
 
-        // 2. MOVEQ #<data8>, Dn -> 0111 rrr0 dddddddd
+        // MOVEQ #<data8>, Dn -> 0111 rrr0 dddddddd
         if ((opcode & 0xF100) == 0x7000) {
             int destReg = (opcode >>> 9) & 0x7;
-            // Extensão de sinal de 8 bits para 32 bits
             int data8 = (byte) (opcode & 0xFF);
-            return new Instruction(InstructionType.MOVEQ, opcode, 0, destReg, data8, 2);
+            EffectiveAddress dst = new EffectiveAddress(AddressingMode.DATA_REG, destReg, 0);
+            return new Instruction(InstructionType.MOVEQ, OperandSize.LONG, opcode, null, dst, data8, 2);
         }
 
-        // 3. ADD.L Dm, Dn -> 1101 rrr0 1000 0mmm (opmode = 010, modo ea = 000)
+        // ADD.L Dm, Dn -> 1101 rrr0 1000 0mmm
         if ((opcode & 0xF1F8) == 0xD080) {
             int destReg = (opcode >>> 9) & 0x7;
             int srcReg = opcode & 0x7;
-            return new Instruction(InstructionType.ADD_L_DN_TO_DN, opcode, srcReg, destReg, 0, 2);
+            return new Instruction(
+                    InstructionType.ADD_L_DN_TO_DN,
+                    OperandSize.LONG,
+                    opcode,
+                    new EffectiveAddress(AddressingMode.DATA_REG, srcReg, 0),
+                    new EffectiveAddress(AddressingMode.DATA_REG, destReg, 0),
+                    0,
+                    2
+            );
         }
 
-        // 4. SUB.L Dm, Dn -> 1001 rrr0 1000 0mmm (opmode = 010, modo ea = 000)
+        // SUB.L Dm, Dn -> 1001 rrr0 1000 0mmm
         if ((opcode & 0xF1F8) == 0x9080) {
             int destReg = (opcode >>> 9) & 0x7;
             int srcReg = opcode & 0x7;
-            return new Instruction(InstructionType.SUB_L_DN_TO_DN, opcode, srcReg, destReg, 0, 2);
+            return new Instruction(
+                    InstructionType.SUB_L_DN_TO_DN,
+                    OperandSize.LONG,
+                    opcode,
+                    new EffectiveAddress(AddressingMode.DATA_REG, srcReg, 0),
+                    new EffectiveAddress(AddressingMode.DATA_REG, destReg, 0),
+                    0,
+                    2
+            );
         }
 
-        return new Instruction(InstructionType.ILLEGAL, opcode, 0, 0, 0, 2);
+        // MOVE / MOVEA -> bits 15..14 = 00, tamanho em bits 13..12 (01=Byte, 11=Word, 10=Long)
+        int topTwoBits = (opcode >>> 14) & 0x3;
+        int sizeBits = (opcode >>> 12) & 0x3;
+        if (topTwoBits == 0 && sizeBits != 0) {
+            OperandSize size = switch (sizeBits) {
+                case 0b01 -> OperandSize.BYTE;
+                case 0b11 -> OperandSize.WORD;
+                case 0b10 -> OperandSize.LONG;
+                default -> throw new IllegalStateException();
+            };
+
+            int cursor = pc + 2;
+
+            // Origem: bits 5..3 (mode) e bits 2..0 (reg)
+            int srcMode = (opcode >>> 3) & 0x7;
+            int srcReg = opcode & 0x7;
+            EffectiveAddress src = decodeEffectiveAddress(srcMode, srcReg, size, cursor, bus);
+            cursor += src.extensionBytes(size);
+
+            // Destino no MOVE tem ordem invertida: bits 8..6 (mode) e bits 11..9 (reg)
+            int dstReg = (opcode >>> 9) & 0x7;
+            int dstMode = (opcode >>> 6) & 0x7;
+            EffectiveAddress dst = decodeEffectiveAddress(dstMode, dstReg, size, cursor, bus);
+            cursor += dst.extensionBytes(size);
+
+            InstructionType type = (dst.mode() == AddressingMode.ADDR_REG)
+                    ? InstructionType.MOVEA
+                    : InstructionType.MOVE;
+
+            return new Instruction(type, size, opcode, src, dst, 0, cursor - pc);
+        }
+
+        return new Instruction(InstructionType.ILLEGAL, OperandSize.WORD, opcode, null, null, 0, 2);
+    }
+
+    private EffectiveAddress decodeEffectiveAddress(int mode, int reg, OperandSize size, int extAddr, MemoryBus bus) {
+        return switch (mode) {
+            case 0b000 -> new EffectiveAddress(AddressingMode.DATA_REG, reg, 0);
+            case 0b001 -> new EffectiveAddress(AddressingMode.ADDR_REG, reg, 0);
+            case 0b010 -> new EffectiveAddress(AddressingMode.INDIRECT, reg, 0);
+            case 0b011 -> new EffectiveAddress(AddressingMode.POST_INCREMENT, reg, 0);
+            case 0b100 -> new EffectiveAddress(AddressingMode.PRE_DECREMENT, reg, 0);
+            case 0b101 -> new EffectiveAddress(AddressingMode.DISPLACEMENT, reg, bus.readWord(extAddr));
+            case 0b111 -> switch (reg) {
+                case 0b000 -> new EffectiveAddress(AddressingMode.ABS_SHORT, 0, bus.readWord(extAddr));
+                case 0b001 -> new EffectiveAddress(AddressingMode.ABS_LONG, 0, bus.readLong(extAddr));
+                case 0b100 -> {
+                    int imm = (size == OperandSize.LONG) ? bus.readLong(extAddr) : bus.readWord(extAddr);
+                    yield new EffectiveAddress(AddressingMode.IMMEDIATE, 0, imm);
+                }
+                default -> throw new UnsupportedOperationException("Modo EA 111/" + reg + " ainda não implementado.");
+            };
+            default -> throw new UnsupportedOperationException("Modo EA " + mode + " ainda não implementado.");
+        };
     }
 }

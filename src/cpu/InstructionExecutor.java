@@ -1,39 +1,55 @@
 package cpu;
 
 import instruction.Instruction;
+import memory.MemoryBus;
 
 public class InstructionExecutor {
 
-    /**
-     * Executa a instrução decodificada.
-     * @return true se a instrução colocou a CPU em estado STOP.
-     */
-    public boolean execute(Instruction instr, RegisterBank regs) {
+    public boolean execute(Instruction instr, RegisterBank regs, MemoryBus bus) {
         StatusRegister sr = regs.getSR();
 
         return switch (instr.type()) {
+            case NOP -> false;
+
             case MOVEQ -> {
                 int val = instr.immediate();
-                regs.setD(instr.destReg(), val);
+                instr.destination().write(val, instr.size(), regs, bus);
                 sr.updateLogicFlags32(val);
                 yield false;
             }
+
+            case MOVE -> {
+                int value = instr.source().read(instr.size(), regs, bus);
+                instr.destination().write(value, instr.size(), regs, bus);
+                sr.updateLogicFlags(value, instr.size());
+                yield false;
+            }
+
+            case MOVEA -> {
+                int value = instr.source().read(instr.size(), regs, bus);
+                instr.destination().write(value, instr.size(), regs, bus);
+                // MOVEA não altera nenhuma flag do Status Register
+                yield false;
+            }
+
             case ADD_L_DN_TO_DN -> {
-                int src = regs.getD(instr.sourceReg());
-                int dst = regs.getD(instr.destReg());
+                int src = instr.source().read(instr.size(), regs, bus);
+                int dst = instr.destination().read(instr.size(), regs, bus);
                 int result = dst + src;
-                regs.setD(instr.destReg(), result);
+                instr.destination().write(result, instr.size(), regs, bus);
                 sr.updateAddFlags32(src, dst, result);
                 yield false;
             }
+
             case SUB_L_DN_TO_DN -> {
-                int src = regs.getD(instr.sourceReg());
-                int dst = regs.getD(instr.destReg());
+                int src = instr.source().read(instr.size(), regs, bus);
+                int dst = instr.destination().read(instr.size(), regs, bus);
                 int result = dst - src;
-                regs.setD(instr.destReg(), result);
+                instr.destination().write(result, instr.size(), regs, bus);
                 sr.updateSubFlags32(src, dst, result);
                 yield false;
             }
+
             case STOP -> {
                 if (!sr.isSupervisor()) {
                     throw new IllegalStateException("Privilege Violation: STOP exige modo Supervisor.");
@@ -41,6 +57,7 @@ public class InstructionExecutor {
                 sr.setValue(instr.immediate());
                 yield true;
             }
+
             case ILLEGAL -> throw new UnsupportedOperationException(
                     String.format("Illegal Instruction: $%04X", instr.opcode())
             );
