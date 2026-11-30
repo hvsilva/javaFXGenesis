@@ -30,6 +30,8 @@ import javafx.scene.control.TextField;
 import javafx.stage.FileChooser;
 import memory.Memory;
 
+import java.util.prefs.Preferences;
+
 public class DebuggerController {
 
     private static final int START_ADDRESS = 0x000400;
@@ -74,6 +76,9 @@ public class DebuggerController {
     private final BinaryLoader binaryLoader = new BinaryLoader();
     private int currentProgramStart = START_ADDRESS;
     private File loadedBinaryFile = null;
+    
+    private static final String PREF_LAST_ROM_DIR = "last_rom_directory";
+    private final Preferences prefs = Preferences.userNodeForPackage(DebuggerController.class);
 
 //    @FXML
 //    public void initialize() {
@@ -105,7 +110,7 @@ public class DebuggerController {
 
         setupDisassemblyTable();
 
-        memory = new Memory(64 * 1024);
+        memory = new Memory(16 * 1024 * 1024); // 16 MB (espaço completo de 24 bits do 68000)
         cpu = new CPU68000(memory);
 
         // Configura apenas os vetores de reset padrão ($000000 = Pilha, $000004 = PC inicial)
@@ -120,24 +125,28 @@ public class DebuggerController {
     @FXML
     private void handleAssemble() {
         try {
-            // Limpa área do programa anterior na memória
-            for (int addr = START_ADDRESS; addr < START_ADDRESS + 256; addr += 2) {
-                memory.writeWord(addr, 0x0000);
-            }
+            // 1. Garante que o emulador saiu do "Modo Arquivo Binário" e voltou para o "Modo Editor"
+            loadedBinaryFile = null;
+            currentProgramStart = START_ADDRESS;
 
-            // Configura vetores de reset
+            // 2. Limpa a área do programa anterior na memória ($000400 a $0004FF)
+            memory.clearRange(START_ADDRESS, START_ADDRESS + 256);
+
+            // 3. Configura os vetores de reset padrão
             memory.writeLong(0x000000, 0x00202208);
             memory.writeLong(0x000004, START_ADDRESS);
 
+            // 4. Compila o texto do editor e grava na RAM em $000400
             int wordCount = assembler.assembleAndLoad(txtSourceCode.getText(), memory, START_ADDRESS);
             loadedInstructionCount = Math.max(wordCount, 6);
 
             breakpoints.clear();
             handleReset();
+
             lblStatusMessage.setText(String.format("Assembled %d words at $%06X", wordCount, START_ADDRESS));
             lblStatusMessage.setStyle("-fx-text-fill: #1a7f37; -fx-font-weight: bold;");
 
-            // Alterna automaticamente para a aba Program (Disassembly) para acompanhar a execução
+            // Alterna automaticamente para a aba Program (Disassembly)
             leftTabPane.getSelectionModel().select(1);
         } catch (IllegalArgumentException ex) {
             lblStatusMessage.setText("Syntax Error: " + ex.getMessage());
@@ -236,19 +245,29 @@ public class DebuggerController {
     @FXML
     private void handleReset() {
         if (loadedBinaryFile != null) {
+            // Modo Arquivo Binário: recarrega o arquivo original do disco na memória
             try {
                 LoadResult result = binaryLoader.load(loadedBinaryFile.toPath(), memory, START_ADDRESS);
                 currentProgramStart = result.entryPoint();
-            } catch (IOException ignored) {
+            } catch (IOException ex) {
+                lblStatusMessage.setStyle("-fx-text-fill: #cf222e; -fx-font-weight: bold;");
+                lblStatusMessage.setText("Reset Error: " + ex.getMessage());
+                return;
             }
         } else {
+            // Modo Editor: limpa a RAM de trabalho ($000420+) e regrava o código do editor em $000400
             currentProgramStart = START_ADDRESS;
-            memory.clearRange(0x000420, 64 * 1024);
+            memory.size();
+
             try {
                 memory.clearRange(START_ADDRESS, 0x000420);
+                memory.writeLong(0x000000, 0x00202208);
+                memory.writeLong(0x000004, START_ADDRESS);
+
                 int wordCount = assembler.assembleAndLoad(txtSourceCode.getText(), memory, START_ADDRESS);
                 loadedInstructionCount = Math.max(wordCount, 6);
             } catch (IllegalArgumentException ignored) {
+                // Mantém o estado atual caso haja erro de sintaxe no editor
             }
         }
 
@@ -385,28 +404,44 @@ public class DebuggerController {
     @FXML
     private void handleOpenBinary() {
         FileChooser fileChooser = new FileChooser();
-        fileChooser.setTitle("Abrir Binário Motorola 68000");
+        fileChooser.setTitle("Abrir ROM / Binário Motorola 68000");
         fileChooser.getExtensionFilters().addAll(
-                new FileChooser.ExtensionFilter("Binários 68000 (*.bin, *.68k)", "*.bin", "*.68k"),
+                new FileChooser.ExtensionFilter("ROMs & Binários 68000 (*.bin, *.md, *.68k)", "*.bin", "*.md", "*.68k"),
                 new FileChooser.ExtensionFilter("Todos os Arquivos (*.*)", "*.*")
         );
+
+        // Restaura o último diretório utilizado, se ainda existir
+        String lastDirPath = prefs.get(PREF_LAST_ROM_DIR, null);
+        if (lastDirPath != null) {
+            File lastDir = new File(lastDirPath);
+            if (lastDir.exists() && lastDir.isDirectory()) {
+                fileChooser.setInitialDirectory(lastDir);
+            }
+        }
 
         File selectedFile = fileChooser.showOpenDialog(btnOpenBinary.getScene().getWindow());
         if (selectedFile == null) {
             return;
         }
 
+        // Memoriza a pasta pai do arquivo selecionado para as próximas execuções
+        File parentDir = selectedFile.getParentFile();
+        if (parentDir != null && parentDir.isDirectory()) {
+            prefs.put(PREF_LAST_ROM_DIR, parentDir.getAbsolutePath());
+        }
+
         try {
             LoadResult result = binaryLoader.load(selectedFile.toPath(), memory, START_ADDRESS);
             loadedBinaryFile = selectedFile;
             currentProgramStart = result.entryPoint();
-            loadedInstructionCount = Math.max(result.bytesLoaded() / 2, 8);
+//            loadedInstructionCount = Math.max(result.bytesLoaded() / 2, 16);
+            loadedInstructionCount = Math.min(Math.max(result.bytesLoaded() / 2, 16), 256);	
 
             breakpoints.clear();
             cpu.reset();
             txtTrace.clear();
             txtSourceCode.setText(String.format(
-                    "; Arquivo carregado: %s (%d bytes)%n; Endereço base: $%06X | Entry Point (PC): $%06X%n",
+                    "; ROM / Binário carregado: %s (%d bytes)%n; Endereço base: $%06X | Entry Point (PC): $%06X%n",
                     selectedFile.getName(),
                     result.bytesLoaded(),
                     result.baseAddress(),
@@ -421,7 +456,7 @@ public class DebuggerController {
                     result.entryPoint()
             ));
 
-            leftTabPane.getSelectionModel().select(1); // Mostra o disassembly carregado
+            leftTabPane.getSelectionModel().select(1);
             refreshUI();
         } catch (IOException | IllegalArgumentException ex) {
             lblStatusMessage.setStyle("-fx-text-fill: #cf222e; -fx-font-weight: bold;");

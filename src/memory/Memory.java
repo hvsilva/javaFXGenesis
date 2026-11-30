@@ -58,4 +58,8 @@ public class Memory implements MemoryBus {
             writeByte(addr, 0x00);
         }
     }
+    
+    public int size() {
+        return data.length;
+    }
 }

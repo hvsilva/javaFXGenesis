@@ -60,36 +60,44 @@ public class InstructionDecoder {
             );
         }
 
-        // MOVE / MOVEA -> bits 15..14 = 00, tamanho em bits 13..12 (01=Byte, 11=Word, 10=Long)
+     // MOVE / MOVEA -> bits 15..14 = 00, tamanho em bits 13..12 (01=Byte, 11=Word, 10=Long)
         int topTwoBits = (opcode >>> 14) & 0x3;
         int sizeBits = (opcode >>> 12) & 0x3;
         if (topTwoBits == 0 && sizeBits != 0) {
-            OperandSize size = switch (sizeBits) {
-                case 0b01 -> OperandSize.BYTE;
-                case 0b11 -> OperandSize.WORD;
-                case 0b10 -> OperandSize.LONG;
-                default -> throw new IllegalStateException();
-            };
+            try {
+                OperandSize size = switch (sizeBits) {
+                    case 0b01 -> OperandSize.BYTE;
+                    case 0b11 -> OperandSize.WORD;
+                    case 0b10 -> OperandSize.LONG;
+                    default -> throw new IllegalStateException();
+                };
 
-            int cursor = pc + 2;
+                int cursor = pc + 2;
 
-            // Origem: bits 5..3 (mode) e bits 2..0 (reg)
-            int srcMode = (opcode >>> 3) & 0x7;
-            int srcReg = opcode & 0x7;
-            EffectiveAddress src = decodeEffectiveAddress(srcMode, srcReg, size, cursor, bus);
-            cursor += src.extensionBytes(size);
+                int srcMode = (opcode >>> 3) & 0x7;
+                int srcReg = opcode & 0x7;
+                EffectiveAddress src = decodeEffectiveAddress(srcMode, srcReg, size, cursor, bus);
+                cursor += src.extensionBytes(size);
 
-            // Destino no MOVE tem ordem invertida: bits 8..6 (mode) e bits 11..9 (reg)
-            int dstReg = (opcode >>> 9) & 0x7;
-            int dstMode = (opcode >>> 6) & 0x7;
-            EffectiveAddress dst = decodeEffectiveAddress(dstMode, dstReg, size, cursor, bus);
-            cursor += dst.extensionBytes(size);
+                int dstReg = (opcode >>> 9) & 0x7;
+                int dstMode = (opcode >>> 6) & 0x7;
 
-            InstructionType type = (dst.mode() == AddressingMode.ADDR_REG)
-                    ? InstructionType.MOVEA
-                    : InstructionType.MOVE;
+                // No hardware 68000, destino de MOVE não pode ser Imediato (111/100) nem relativo a PC (111/010, 111/011)
+                if (dstMode == 0b111 && dstReg > 0b001) {
+                    return new Instruction(InstructionType.ILLEGAL, OperandSize.WORD, opcode, null, null, 0, 2);
+                }
 
-            return new Instruction(type, size, opcode, src, dst, 0, cursor - pc);
+                EffectiveAddress dst = decodeEffectiveAddress(dstMode, dstReg, size, cursor, bus);
+                cursor += dst.extensionBytes(size);
+
+                InstructionType type = (dst.mode() == AddressingMode.ADDR_REG)
+                        ? InstructionType.MOVEA
+                        : InstructionType.MOVE;
+
+                return new Instruction(type, size, opcode, src, dst, 0, cursor - pc);
+            } catch (UnsupportedOperationException ex) {
+                return new Instruction(InstructionType.ILLEGAL, OperandSize.WORD, opcode, null, null, 0, 2);
+            }
         }
 
         return new Instruction(InstructionType.ILLEGAL, OperandSize.WORD, opcode, null, null, 0, 2);
@@ -103,16 +111,19 @@ public class InstructionDecoder {
             case 0b011 -> new EffectiveAddress(AddressingMode.POST_INCREMENT, reg, 0);
             case 0b100 -> new EffectiveAddress(AddressingMode.PRE_DECREMENT, reg, 0);
             case 0b101 -> new EffectiveAddress(AddressingMode.DISPLACEMENT, reg, bus.readWord(extAddr));
+            case 0b110 -> new EffectiveAddress(AddressingMode.INDEXED, reg, bus.readWord(extAddr));
             case 0b111 -> switch (reg) {
                 case 0b000 -> new EffectiveAddress(AddressingMode.ABS_SHORT, 0, bus.readWord(extAddr));
                 case 0b001 -> new EffectiveAddress(AddressingMode.ABS_LONG, 0, bus.readLong(extAddr));
+                case 0b010 -> new EffectiveAddress(AddressingMode.PC_DISPLACEMENT, 0, bus.readWord(extAddr));
+                case 0b011 -> new EffectiveAddress(AddressingMode.PC_INDEXED, 0, bus.readWord(extAddr));
                 case 0b100 -> {
                     int imm = (size == OperandSize.LONG) ? bus.readLong(extAddr) : bus.readWord(extAddr);
                     yield new EffectiveAddress(AddressingMode.IMMEDIATE, 0, imm);
                 }
-                default -> throw new UnsupportedOperationException("Modo EA 111/" + reg + " ainda não implementado.");
+                default -> throw new UnsupportedOperationException("Modo EA 111/" + reg + " inválido.");
             };
-            default -> throw new UnsupportedOperationException("Modo EA " + mode + " ainda não implementado.");
+            default -> throw new UnsupportedOperationException("Modo EA " + mode + " inválido.");
         };
     }
 }

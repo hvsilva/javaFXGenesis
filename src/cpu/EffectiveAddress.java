@@ -12,10 +12,10 @@ public record EffectiveAddress(
     /**
      * Calcula quantos bytes extras (palavras de extensão) esse modo ocupa após o opcode.
      */
-    public int extensionBytes(OperandSize size) {
+	public int extensionBytes(OperandSize size) {
         return switch (mode) {
             case DATA_REG, ADDR_REG, INDIRECT, POST_INCREMENT, PRE_DECREMENT -> 0;
-            case DISPLACEMENT, ABS_SHORT -> 2;
+            case DISPLACEMENT, INDEXED, ABS_SHORT, PC_DISPLACEMENT, PC_INDEXED -> 2;
             case ABS_LONG -> 4;
             case IMMEDIATE -> (size == OperandSize.LONG) ? 4 : 2;
         };
@@ -31,6 +31,7 @@ public record EffectiveAddress(
             case IMMEDIATE -> extensionValue & size.getMask();
 
             case INDIRECT -> readFromMemory(regs.getA(register), size, bus);
+            
 
             case POST_INCREMENT -> {
                 int addr = regs.getA(register);
@@ -52,6 +53,7 @@ public record EffectiveAddress(
 
             case ABS_SHORT -> readFromMemory((short) extensionValue, size, bus);
             case ABS_LONG -> readFromMemory(extensionValue, size, bus);
+		default -> throw new IllegalArgumentException("Unexpected value: " + mode);
         };
     }
 
@@ -136,9 +138,13 @@ public record EffectiveAddress(
             case DISPLACEMENT -> String.format("$%x(A%d)", (short) extensionValue, register);
             case ABS_SHORT -> String.format("($%04x).W", extensionValue & 0xFFFF);
             case ABS_LONG -> String.format("($%06x).L", extensionValue & 0x00FF_FFFF);
+            case INDEXED -> String.format("$%02x(A%d,Xn)", extensionValue & 0xFF, register);
+            case PC_DISPLACEMENT -> String.format("$%x(PC)", (short) extensionValue);
+            case PC_INDEXED -> String.format("$%02x(PC,Xn)", extensionValue & 0xFF);
             case IMMEDIATE -> (size == OperandSize.LONG)
                     ? String.format("#$%x", extensionValue)
                     : String.format("#$%x", extensionValue & 0xFFFF);
+            
         };
     }
 }

@@ -15,12 +15,18 @@ public class BinaryLoader {
             throw new IllegalArgumentException("O arquivo selecionado está vazio.");
         }
 
-        // Verifica se o arquivo já começa com uma tabela de vetores do 68000 (SSP em $00, PC válido em $04)
         boolean hasVectors = hasValidVectorTable(bytes);
         int targetAddress = hasVectors ? 0x000000 : defaultLoadAddress;
 
-        // Limpa a memória antes de carregar o novo binário
-        memory.clearRange(0x000000, 64 * 1024);
+        if (targetAddress + bytes.length > memory.size()) {
+            throw new IllegalArgumentException(String.format(
+                    "Arquivo (%d bytes) excede a capacidade da memória (%d bytes).",
+                    bytes.length, memory.size()
+            ));
+        }
+
+        // Limpa toda a memória antes de carregar o novo binário
+        memory.clearRange(0x000000, memory.size());
 
         for (int i = 0; i < bytes.length; i++) {
             memory.writeByte(targetAddress + i, bytes[i] & 0xFF);
