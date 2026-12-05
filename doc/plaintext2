@@ -1,0 +1,100 @@
+==========================================================================================
+ ETAPA 0: MONTAGEM E RESET (Antes de clicar em Step Into)
+==========================================================================================
+  DebuggerController.handleAssemble()
+    ├──► MiniAssembler.assembleAndLoad()
+    │      ├── "MOVEQ #10, D0" ──► grava $700A nos endereços $000400..$000401
+    │      ├── "MOVEQ #20, D1" ──► grava $7214 nos endereços $000402..$000403
+    │      ├── "ADD.L D0, D1"  ──► grava $D280 nos endereços $000404..$000405
+    │      └── "STOP #$2700"   ──► grava $4E72 $2700 nos endereços $000406..$000409
+    └──► cpu.reset()
+           ├── Lê $000004 ──► PC = $000400
+           └── D0 = $00000000 | D1 = $00000000 | SR = $2700 (X=0 N=0 Z=0 V=0 C=0)
+
+==========================================================================================
+ PASSO 1 (1º Clique em "↳ Step Into"): Executa MOVEQ #10, D0
+==========================================================================================
+  [1.1] CPU68000.step() lê PC ($000400)
+          │
+          ▼
+  [1.2] InstructionDecoder.decode($000400, memory)
+          ├── memory.readWord($000400) retorna $700A (binário: 0111 000 0 00001010)
+          ├── Bits 15..12 = 0111 (7) ──► Identifica InstructionType.MOVEQ
+          ├── Bits 11..9  = 000  (0) ──► Registrador destino = D0
+          └── Bits 7..0   = $0A (10) ──► Valor imediato = 10
+          │
+          ▼
+  [1.3] InstructionExecutor.execute(instr, cpu)
+          ├── Extensão de sinal de 8 para 32 bits: (byte) 0x0A ──► 0x0000000A (10)
+          ├── registers.setD(0, 0x0000000A)
+          └── StatusRegister atualiza flags: N=0 (positivo), Z=0 (não zero), V=0, C=0
+          │
+          ▼
+  [1.4] Atualização de PC e Interface (DebuggerController)
+          ├── PC avança +2 bytes: $000400 ──► $000402
+          └── Tela atualiza: D0 = 0000000A | Trace recebe linha 000400
+
+==========================================================================================
+ PASSO 2 (2º Clique em "↳ Step Into"): Executa MOVEQ #20, D1
+==========================================================================================
+  [2.1] CPU68000.step() lê PC ($000402)
+          │
+          ▼
+  [2.2] InstructionDecoder.decode($000402, memory)
+          ├── memory.readWord($000402) retorna $7214 (binário: 0111 001 0 00010100)
+          ├── Bits 15..12 = 0111 (7) ──► Identifica InstructionType.MOVEQ
+          ├── Bits 11..9  = 001  (1) ──► Registrador destino = D1
+          └── Bits 7..0   = $14 (20) ──► Valor imediato = 20
+          │
+          ▼
+  [2.3] InstructionExecutor.execute(instr, cpu)
+          ├── Extensão de sinal de 8 para 32 bits: (byte) 0x14 ──► 0x00000014 (20)
+          ├── registers.setD(1, 0x00000014)
+          └── StatusRegister atualiza flags: N=0, Z=0, V=0, C=0
+          │
+          ▼
+  [2.4] Atualização de PC e Interface (DebuggerController)
+          ├── PC avança +2 bytes: $000402 ──► $000404
+          └── Tela atualiza: D1 = 00000014 | Trace recebe linha 000402
+
+==========================================================================================
+ PASSO 3 (3º Clique em "↳ Step Into"): Executa ADD.L D0, D1  (A SOMA 10 + 20)
+==========================================================================================
+  [3.1] CPU68000.step() lê PC ($000404)
+          │
+          ▼
+  [3.2] InstructionDecoder.decode($000404, memory)
+          ├── memory.readWord($000404) retorna $D280 (binário: 1101 001 0 10 000 000)
+          ├── Bits 15..12 = 1101 (13) ──► Identifica InstructionType.ADD
+          ├── Bits 11..9  = 001  (1)  ──► Registrador D1
+          ├── Bit 8       = 0         ──► Direção: <ea> + Dn -> Dn (D1 é o destino)
+          ├── Bits 7..6   = 10        ──► Tamanho: OperandSize.LONG (32 bits)
+          └── Bits 5..0   = 000 000   ──► Origem (EffectiveAddress): DATA_REG, reg 0 (D0)
+          │
+          ▼
+  [3.3] EffectiveAddress.read() & InstructionExecutor.execute()
+          ├── Lê operando origem (D0):  srcVal = 0x0000000A (10)
+          ├── Lê operando destino (D1): dstVal = 0x00000014 (20)
+          ├── Soma 32 bits na ALU:      result = 0x0000000A + 0x00000014 = 0x0000001E (30)
+          ├── Grava resultado em D1:    registers.setD(1, 0x0000001E)
+          └── StatusRegister calcula flags aritméticas:
+                • X = 0 (sem carry estendido)
+                • N = 0 (bit 31 do resultado é 0 -> positivo)
+                • Z = 0 (resultado 30 != 0)
+                • V = 0 (sem estouro de sinal 32 bits)
+                • C = 0 (sem vai-um no bit 31)
+          │
+          ▼
+  [3.4] Atualização de PC e Interface (DebuggerController)
+          ├── PC avança +2 bytes: $000404 ──► $000406
+          └── Tela atualiza:
+                • D0 = 0000000A (10)
+                • D1 = 0000001E (30) ◄── Resultado final da soma!
+                • Trace recebe: "000404  D280  add.l D0, D1 | D0=0000000A D1=0000001E ..."
+
+==========================================================================================
+ PASSO 4 (4º Clique em "↳ Step Into"): Executa STOP #$2700
+==========================================================================================
+  [4.1] InstructionDecoder.decode($000406) lê 4 bytes ($4E72 + $2700)
+  [4.2] InstructionExecutor atualiza SR = $2700 e marca cpu.stopped = true
+  [4.3] PC avança +4 bytes ($00040A) e checkbox "HLT" acende na interface JavaFX

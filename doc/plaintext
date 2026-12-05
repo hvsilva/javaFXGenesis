@@ -1,0 +1,76 @@
+====================================================================================================
+ FASE 1: ENTRADA DO PROGRAMA (Duas portas de entrada no seu DebuggerController.java)
+====================================================================================================
+
+ [A] Assembly Editor (Texto)                       [B] Arquivo em Disco (.bin / .md / .68k)
+     "ADD.L D0, D1"                                    Bytes brutos: [ ... D2 80 ... ]
+           │                                                       │
+           ▼                                                       ▼
+  MiniAssembler.java                                      BinaryLoader.java
+  (Traduz texto -> Opcode 16 bits)                        (Lê bytes e detecta vetores)
+           │                                                       │
+           └───────────────────────────┬───────────────────────────┘
+                                       ▼
+====================================================================================================
+ FASE 2: BARRAMENTO DE MEMÓRIA (Memory.java - 16 MB / 24-bit Big Endian)
+====================================================================================================
+  Endereço $000000: 00 20 22 08  ──► Vetor de Pilha Inicial (SSP / ISP)
+  Endereço $000004: 00 00 04 00  ──► Vetor de Reset (PC Inicial)
+  ...
+  Endereço $000400: 70 0A        ──► MOVEQ #$0A, D0
+  Endereço $000402: 72 14        ──► MOVEQ #$14, D1
+  Endereço $000404: D2 80        ──► ADD.L D0, D1   ◄── [PC aponta para cá!]
+  Endereço $000406: 92 80        ──► SUB.L D0, D1
+
+                                       │
+                    (Você clica em "↳ Step Into" ou "▶ Run")
+                                       ▼
+====================================================================================================
+ FASE 3: CICLO FETCH-DECODE-EXECUTE (CPU68000.java)
+====================================================================================================
+
+  1. FETCH (Busca na Memória)
+     ┌─────────────────────────────────────────────────────────────────────────┐
+     │  PC ($000404) ──► Barramento de Endereços (24 fios) ──► Memory.readWord │
+     │  Memory devolve $D280 ──► Barramento de Dados (16 fios) ──► IRD ($D280) │
+     └─────────────────────────────────────────────────────────────────────────┘
+                                       │
+                                       ▼
+  2. DECODE (InstructionDecoder.java / PLA de Portas Lógicas)
+     O número $D280 é quebrado em 16 sinais elétricos (bits):
+
+       15 14 13 12 │ 11 10  9 │  8  │  7  6 │  5  4  3 │  2  1  0
+        1  1  0  1 │  0  0  1 │  0  │  1  0 │  0  0  0 │  0  0  0
+       └─────┬────┘ └────┬───┘ └─┬─┘ └──┬──┘ └────┬───┘ └────┬───┘
+             │           │       │      │         │          │
+             ▼           ▼       ▼      ▼         ▼          ▼
+         Opcode 13     Reg 1    Dir   .Long    Modo 0      Reg 0
+           (ADD)       (D1)    (->Dn) (32b)   (Dn Dir)     (D0)
+                                       │
+                                       ▼
+  3. EXECUTE (InstructionExecutor.java + EffectiveAddress.java / ALU)
+     ┌───────────────────┐                       ┌───────────────────┐
+     │  Registrador D0   │                       │  Registrador D1   │
+     │   0x0000000A (10) │                       │   0x00000014 (20) │
+     └─────────┬─────────┘                       └─────────┬─────────┘
+               │ (32 fios)                                 │ (32 fios)
+               └─────────────────────┬─────────────────────┘
+                                     ▼
+                    ┌─────────────────────────────────┐
+                    │   ALU (32x Somadores FullAdder) │
+                    │   Cout = (a·b) + Cin·(a ⊕ b)    │
+                    └────────────────┬────────────────┘
+                                     │
+                 ┌───────────────────┴───────────────────┐
+                 ▼                                       ▼
+     ┌───────────────────────┐               ┌───────────────────────┐
+     │  Resultado: 0x0000001E│               │ StatusRegister (SR)   │
+     │  Gravado de volta em  │               │ Flags: X=0 N=0 Z=0    │
+     │         D1            │               │        V=0 C=0        │
+     └───────────────────────┘               └───────────────────────┘
+                                     │
+                                     ▼
+  4. UPDATE PC & UI (DebuggerController.java)
+     • PC avança +2 bytes ($000404 -> $000406)
+     • Tabela Disassembly destaca a próxima linha ($000406)
+     • Trace registra: "000404  D280  add.l D0, D1 | D0=0000000A D1=0000001E ..."
