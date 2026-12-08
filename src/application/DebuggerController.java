@@ -4,14 +4,15 @@ import java.io.File;
 import java.io.IOException;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.prefs.Preferences;
 
+import assembler.Assembler68K;
 import cpu.CPU68000;
 import cpu.InstructionDecoder;
 import cpu.RegisterBank;
 import cpu.StatusRegister;
 import debugger.BinaryLoader;
 import debugger.BinaryLoader.LoadResult;
-import debugger.MiniAssembler;
 import instruction.Instruction;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.collections.FXCollections;
@@ -29,8 +30,6 @@ import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.stage.FileChooser;
 import memory.Memory;
-
-import java.util.prefs.Preferences;
 
 public class DebuggerController {
 
@@ -65,7 +64,10 @@ public class DebuggerController {
 
     private Memory memory;
     private CPU68000 cpu;
-    private final MiniAssembler assembler = new MiniAssembler();
+    
+//    private final MiniAssembler assembler = new MiniAssembler();
+    private Assembler68K assembler = new Assembler68K();
+    
     private int loadedInstructionCount = 5;
     private final Set<Integer> breakpoints = new HashSet<>();
     private final ObservableList<DisasmRow> disasmRows = FXCollections.observableArrayList();
@@ -137,7 +139,11 @@ public class DebuggerController {
             memory.writeLong(0x000004, START_ADDRESS);
 
             // 4. Compila o texto do editor e grava na RAM em $000400
-            int wordCount = assembler.assembleAndLoad(txtSourceCode.getText(), memory, START_ADDRESS);
+//            int wordCount = assembler.assembleAndLoad(txtSourceCode.getText(), memory, START_ADDRESS);
+  
+            Assembler68K.AssemblyResult result = assembler.assemble(txtSourceCode.getText(), memory, START_ADDRESS);
+            int wordCount = result.bytesWritten() / 2;
+            
             loadedInstructionCount = Math.max(wordCount, 6);
 
             breakpoints.clear();
@@ -264,7 +270,11 @@ public class DebuggerController {
                 memory.writeLong(0x000000, 0x00202208);
                 memory.writeLong(0x000004, START_ADDRESS);
 
-                int wordCount = assembler.assembleAndLoad(txtSourceCode.getText(), memory, START_ADDRESS);
+//                int wordCount = assembler.assembleAndLoad(txtSourceCode.getText(), memory, START_ADDRESS);
+                Assembler68K.AssemblyResult result = assembler.assemble(txtSourceCode.getText(), memory, START_ADDRESS);
+                int wordCount = result.bytesWritten() / 2;
+                
+                
                 loadedInstructionCount = Math.max(wordCount, 6);
             } catch (IllegalArgumentException ignored) {
                 // Mantém o estado atual caso haja erro de sintaxe no editor
@@ -352,15 +362,40 @@ public class DebuggerController {
     }
 
     private void updateMemoryDump() {
-        StringBuilder sb = new StringBuilder();
-        int dumpStart = (currentProgramStart >= 0x000400) ? 0x000400 : 0x000000;
-        for (int addr = dumpStart; addr < dumpStart + 96; addr += 16) {
-            sb.append(String.format("%06X: ", addr));
-            for (int offset = 0; offset < 16; offset += 2) {
-                sb.append(String.format("%04X ", memory.readWord(addr + offset)));
-            }
-            sb.append("\n");
+    	int pc = cpu.getRegisters().getPC();
+        if (pc >= currentProgramStart && pc < currentProgramStart + 256) {
+            updateMemoryDump(currentProgramStart); // <-- Chama a nova assinatura aqui
+        } else {
+            updateMemoryDump(pc);                  // <-- Ou aqui, se o PC saltou para longe
         }
+    }
+    
+    private void updateMemoryDump(int baseAddress) {
+        int alignedBase = baseAddress & 0x00FF_FFF0; // Alinha em múltiplo de 16 bytes
+        StringBuilder sb = new StringBuilder();
+
+        sb.append("Address   +0   +2   +4   +6   +8   +A   +C   +E   | ASCII\n");
+        sb.append("--------------------------------------------------------------------\n");
+
+        for (int row = 0; row < 16; row++) {
+            int rowAddr = (alignedBase + (row * 16)) & 0x00FF_FFFF;
+            sb.append(String.format("%06X:  ", rowAddr));
+
+            StringBuilder ascii = new StringBuilder();
+            for (int offset = 0; offset < 16; offset += 2) {
+                int addr = (rowAddr + offset) & 0x00FF_FFFF;
+                int word = memory.readWord(addr);
+                sb.append(String.format("%04X ", word));
+
+                // Converte os 2 bytes da palavra para caracteres ASCII legíveis
+                int hi = (word >>> 8) & 0xFF;
+                int lo = word & 0xFF;
+                ascii.append(hi >= 32 && hi <= 126 ? (char) hi : '.');
+                ascii.append(lo >= 32 && lo <= 126 ? (char) lo : '.');
+            }
+            sb.append(" | ").append(ascii).append("\n");
+        }
+
         txtMemoryDump.setText(sb.toString());
     }
 
