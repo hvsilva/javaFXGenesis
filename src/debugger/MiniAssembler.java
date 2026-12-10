@@ -3,7 +3,7 @@ package debugger;
 import java.util.ArrayList;
 import java.util.List;
 
-import instruction.OperandSize;
+import assembler.OperandSize;
 import memory.Memory;
 
 public class MiniAssembler {
@@ -125,7 +125,7 @@ public class MiniAssembler {
         return idx >= 0 ? line.substring(0, idx) : line;
     }
     
-    private void encodeMove(instruction.OperandSize size, String operands, List<Integer> words, int line) {
+    private void encodeMove(assembler.OperandSize size, String operands, List<Integer> words, int line) {
         String[] ops = splitOperands(operands, 2, "MOVE", line);
         ParsedEa src = parseEffectiveAddress(ops[0], size, line);
         ParsedEa dst = parseEffectiveAddress(ops[1], size, line);
@@ -148,7 +148,7 @@ public class MiniAssembler {
         words.addAll(dst.extensionWords);
     }
 
-    private ParsedEa parseEffectiveAddress(String token, instruction.OperandSize size, int line) {
+    private ParsedEa parseEffectiveAddress(String token, assembler.OperandSize size, int line) {
         String t = token.trim().toUpperCase();
 
         // Dn
@@ -174,7 +174,7 @@ public class MiniAssembler {
         // #imediato
         if (t.startsWith("#")) {
             int val = parseNumber(t.substring(1), line);
-            List<Integer> ext = (size == instruction.OperandSize.LONG)
+            List<Integer> ext = (size == assembler.OperandSize.LONG)
                     ? List.of((val >>> 16) & 0xFFFF, val & 0xFFFF)
                     : List.of(val & 0xFFFF);
             return new ParsedEa(0b111, 0b100, ext);

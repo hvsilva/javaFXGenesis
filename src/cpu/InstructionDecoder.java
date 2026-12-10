@@ -1,9 +1,9 @@
 package cpu;
 
-import instruction.AddressingMode;
-import instruction.Instruction;
-import instruction.InstructionType;
-import instruction.OperandSize;
+import assembler.AddressingMode;
+import assembler.Instruction;
+import assembler.InstructionType;
+import assembler.OperandSize;
 import memory.MemoryBus;
 
 public class InstructionDecoder {
@@ -60,7 +60,7 @@ public class InstructionDecoder {
             );
         }
 
-     // MOVE / MOVEA -> bits 15..14 = 00, tamanho em bits 13..12 (01=Byte, 11=Word, 10=Long)
+       // MOVE / MOVEA -> bits 15..14 = 00, tamanho em bits 13..12 (01=Byte, 11=Word, 10=Long)
         int topTwoBits = (opcode >>> 14) & 0x3;
         int sizeBits = (opcode >>> 12) & 0x3;
         if (topTwoBits == 0 && sizeBits != 0) {
@@ -98,6 +98,60 @@ public class InstructionDecoder {
             } catch (UnsupportedOperationException ex) {
                 return new Instruction(InstructionType.ILLEGAL, OperandSize.WORD, opcode, null, null, 0, 2);
             }
+        }
+        
+        // LEA <ea>, An -> 0100 rrr 111 mmm rrr (sempre tamanho LONG / 32 bits)
+        if ((opcode & 0xF1C0) == 0x41C0) {
+            int destReg = (opcode >>> 9) & 0x7; // A0..A7
+            int srcMode = (opcode >>> 3) & 0x7;
+            int srcReg = opcode & 0x7;
+
+            // Modos válidos de <ea> para LEA no 68000:
+            // INDIRECT (010), DISPLACEMENT (101), INDEXED (110),
+            // ABS_SHORT (111/000), ABS_LONG (111/001), PC_DISPLACEMENT (111/010), PC_INDEXED (111/011)
+            boolean validEa = switch (srcMode) {
+                case 0b010, 0b101, 0b110 -> true;
+                case 0b111 -> srcReg <= 0b011;
+                default -> false;
+            };
+
+            if (!validEa) {
+                return new Instruction(InstructionType.ILLEGAL, OperandSize.LONG, opcode, null, null, 0, 2);
+            }
+
+            try {
+                EffectiveAddress src = decodeEffectiveAddress(srcMode, srcReg, OperandSize.LONG, pc + 2, bus);
+                EffectiveAddress dst = new EffectiveAddress(AddressingMode.ADDR_REG, destReg, 0);
+                int totalBytes = 2 + src.extensionBytes(OperandSize.LONG);
+
+                return new Instruction(
+                        InstructionType.LEA,
+                        OperandSize.LONG,
+                        opcode,
+                        src,
+                        dst,
+                        0,
+                        totalBytes
+                );
+            } catch (UnsupportedOperationException ex) {
+                return new Instruction(InstructionType.ILLEGAL, OperandSize.LONG, opcode, null, null, 0, 2);
+            }
+        }
+        
+       // DBF Dn, label -> 0101 1100 1000 1rrr ($50C8..$50CF) + disp16 (4 bytes)
+        if ((opcode & 0xFFF8) == 0x50C8) {
+            int dataReg = opcode & 0x7;
+            short disp16 = (short) bus.readWord(pc + 2);
+            EffectiveAddress dst = new EffectiveAddress(AddressingMode.DATA_REG, dataReg, 0);
+            return new Instruction(
+                    InstructionType.DBF,
+                    OperandSize.WORD,
+                    opcode,
+                    null,
+                    dst,
+                    disp16,
+                    4
+            );
         }
 
         return new Instruction(InstructionType.ILLEGAL, OperandSize.WORD, opcode, null, null, 0, 2);

@@ -1,4 +1,4 @@
-package instruction;
+package assembler;
 
 public enum OperandSize {
     BYTE(1, 0xFF, 0x80),

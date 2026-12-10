@@ -1,6 +1,5 @@
 package assembler;
 
-import instruction.OperandSize;
 import java.util.ArrayList;
 import java.util.List;
 

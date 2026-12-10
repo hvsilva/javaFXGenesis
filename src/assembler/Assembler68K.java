@@ -1,7 +1,6 @@
 package assembler;
 
 import assembler.OperandEncoder.EncodedOperand;
-import instruction.OperandSize;
 import memory.MemoryBus;
 
 import java.util.ArrayList;
@@ -13,6 +12,7 @@ public class Assembler68K {
 
     private final AssemblyParser parser = new AssemblyParser();
     private final OperandEncoder encoder = new OperandEncoder();
+    private final InstructionSet instructionSet = new InstructionSet();
 
     public record AssemblyResult(int startAddress, int bytesWritten, int instructionCount) {}
 
@@ -58,161 +58,77 @@ public class Assembler68K {
     }
 
     private List<Integer> encodeInstruction(ParsedLine line, int pc, Map<String, Integer> labels, boolean pass1) {
-        List<Integer> words = new ArrayList<>();
-        String m = line.mnemonic();
-        int ln = line.lineNumber();
-
-        switch (m) {
-            // 0100 1110 0111 0001 -> $4E71
-            case "NOP" -> words.add(0x4E71);
-
-            // 0100 1110 0111 0101 -> $4E75
-            case "RTS" -> words.add(0x4E75);
-
-            // 0100 1110 0111 0011 -> $4E73
-            case "RTE" -> words.add(0x4E73);
-
-            // 0100 1110 0111 0010 + #<imm16>
-            case "STOP" -> {
-                requireOperands(line, 1);
-                String immStr = line.operands().get(0);
-                if (!immStr.startsWith("#")) {
-                    throw new IllegalArgumentException("Linha " + ln + ": STOP exige operando imediato (ex: STOP #$2700)");
-                }
-                int srImm = encoder.parseLiteral(immStr.substring(1), ln) & 0xFFFF;
-                words.add(0x4E72);
-                words.add(srImm);
-            }
-
-            // 0111 RRR 0 IIIIIIII
-            case "MOVEQ" -> {
-                requireOperands(line, 2);
-                String immStr = line.operands().get(0);
-                if (!immStr.startsWith("#")) {
-                    throw new IllegalArgumentException("Linha " + ln + ": MOVEQ exige imediato #imm8 na origem");
-                }
-                int imm = encoder.parseLiteral(immStr.substring(1), ln);
-                if (imm < -128 || imm > 255) {
-                    throw new IllegalArgumentException("Linha " + ln + ": Valor imediato fora da faixa 8-bit (-128..255)");
-                }
-                int dstReg = encoder.parseDataReg(line.operands().get(1), ln);
-                int opcode = (0b0111 << 12) | (dstReg << 9) | (imm & 0xFF);
-                words.add(opcode);
-            }
-
-            // 00 SS DDD MMM EEE EEE
-            case "MOVE" -> {
-                requireOperands(line, 2);
-                int sizeBits = switch (line.size()) {
-                    case BYTE -> 0b01;
-                    case WORD -> 0b11;
-                    case LONG -> 0b10;
-                };
-                EncodedOperand src = encoder.encodeEA(line.operands().get(0), line.size(), ln);
-                EncodedOperand dst = encoder.encodeEA(line.operands().get(1), line.size(), ln);
-
-                // No MOVE, o destino tem os 3 bits de registrador e 3 bits de modo invertidos: DDD MMM
-                int dstMode = (dst.eaBits() >>> 3) & 0x7;
-                int dstReg = dst.eaBits() & 0x7;
-                int swappedDst = (dstReg << 3) | dstMode;
-
-                int opcode = (sizeBits << 12) | (swappedDst << 6) | src.eaBits();
-                words.add(opcode);
-                words.addAll(src.extensionWords());
-                words.addAll(dst.extensionWords());
-            }
-
-            // 00 SS RRR 001 EEE EEE
-            case "MOVEA" -> {
-                requireOperands(line, 2);
-                if (line.size() == OperandSize.BYTE) {
-                    throw new IllegalArgumentException("Linha " + ln + ": MOVEA não suporta tamanho .B");
-                }
-                int sizeBits = (line.size() == OperandSize.WORD) ? 0b11 : 0b10;
-                EncodedOperand src = encoder.encodeEA(line.operands().get(0), line.size(), ln);
-                int dstReg = encoder.parseAddrReg(line.operands().get(1), ln);
-                int opcode = (sizeBits << 12) | (dstReg << 9) | (0b001 << 6) | src.eaBits();
-                words.add(opcode);
-                words.addAll(src.extensionWords());
-            }
-
-            // ADD (1101), SUB (1001), AND (1100), OR (1000)
-            case "ADD", "SUB", "AND", "OR" -> {
-                requireOperands(line, 2);
-                int baseOp = switch (m) {
-                    case "ADD" -> 0b1101;
-                    case "SUB" -> 0b1001;
-                    case "AND" -> 0b1100;
-                    case "OR"  -> 0b1000;
-                    default -> throw new IllegalStateException();
-                };
-                encodeAluTwoOp(line, baseOp, words);
-            }
-
-            // CMP: 1011 RRR 0 SS EEE EEE
-            case "CMP" -> {
-                requireOperands(line, 2);
-                int sizeBits = encodeSizeBits(line.size());
-                EncodedOperand src = encoder.encodeEA(line.operands().get(0), line.size(), ln);
-                int dstReg = encoder.parseDataReg(line.operands().get(1), ln);
-                int opcode = (0b1011 << 12) | (dstReg << 9) | (sizeBits << 6) | src.eaBits();
-                words.add(opcode);
-                words.addAll(src.extensionWords());
-            }
-
-            // CLR (0100 0010 SS EEE EEE) & TST (0100 1010 SS EEE EEE)
-            case "CLR", "TST" -> {
-                requireOperands(line, 1);
-                int prefix = m.equals("CLR") ? 0b0100_0010 : 0b0100_1010;
-                int sizeBits = encodeSizeBits(line.size());
-                EncodedOperand dst = encoder.encodeEA(line.operands().get(0), line.size(), ln);
-                int opcode = (prefix << 8) | (sizeBits << 6) | dst.eaBits();
-                words.add(opcode);
-                words.addAll(dst.extensionWords());
-            }
-
-            // JMP (0100 1110 11 EEE EEE) & JSR (0100 1110 10 EEE EEE)
-            case "JMP", "JSR" -> {
-                requireOperands(line, 1);
-                int prefix = m.equals("JMP") ? 0b0100_1110_11 : 0b0100_1110_10;
-                String target = line.operands().get(0).toUpperCase();
-                if (!pass1 && labels.containsKey(target)) {
-                    target = String.format("$%06X", labels.get(target));
-                } else if (pass1 && !target.startsWith("$") && !target.startsWith("(")) {
-                    target = "$000000";
-                }
-                EncodedOperand dst = encoder.encodeEA(target, OperandSize.LONG, ln);
-                words.add((prefix << 6) | dst.eaBits());
-                words.addAll(dst.extensionWords());
-            }
-
-            // Desvios relativos: BRA (0000), BSR (0001), BNE (0110), BEQ (0111)
-            case "BRA", "BSR", "BNE", "BEQ" -> {
-                requireOperands(line, 1);
-                int cond = switch (m) {
-                    case "BRA" -> 0b0000;
-                    case "BSR" -> 0b0001;
-                    case "BNE" -> 0b0110;
-                    case "BEQ" -> 0b0111;
-                    default -> throw new IllegalStateException();
-                };
-                String target = line.operands().get(0).toUpperCase();
-                int disp = 0;
-                if (!pass1) {
-                    int targetAddr = labels.containsKey(target)
-                            ? labels.get(target)
-                            : encoder.parseLiteral(target, ln);
-                    disp = targetAddr - (pc + 2);
-                    if (disp < -128 || disp > 127 || disp == 0) {
-                        throw new IllegalArgumentException("Linha " + ln + ": Deslocamento curto fora da faixa (-128..+127)");
-                    }
-                }
-                words.add((0b0110 << 12) | (cond << 8) | (disp & 0xFF));
-            }
-
-            default -> throw new IllegalArgumentException("Linha " + ln + ": Instrução desconhecida '" + m + "'");
+        String mnemonic = line.mnemonic();
+        InstructionEncoder encoder = instructionSet.find(mnemonic);
+        if (encoder == null) {
+            throw new IllegalArgumentException(
+                "Linha " + line.lineNumber() + ": instrução não suportada: " + mnemonic
+            );
         }
-        return words;
+        return encoder.encode(line, pc, labels, pass1);
+    }
+    
+    private int parseAddressRegister(String regStr, int lineNumber) {
+        if (regStr.equalsIgnoreCase("SP")) {
+            return 7;
+        }
+        if (regStr.length() == 2 && (regStr.charAt(0) == 'A' || regStr.charAt(0) == 'a')) {
+            int idx = regStr.charAt(1) - '0';
+            if (idx >= 0 && idx <= 7) {
+                return idx;
+            }
+        }
+        throw new IllegalArgumentException("Linha " + lineNumber + ": LEA exige registrador de endereço destino (A0..A7), recebido: " + regStr);
+    }
+
+    // Retorna os 6 bits (MMMrrr) e preenche extWords quando necessário
+    private int encodeLeaEffectiveAddress(String eaStr, int lineNumber, List<Integer> extWords) {
+        // 1. Endereço absoluto: $0500 ou $000500 (com opcional sufixo .W ou .L)
+        String clean = eaStr;
+        boolean forceLong = false;
+        boolean forceShort = false;
+
+        if (clean.toUpperCase().endsWith(".L")) {
+            forceLong = true;
+            clean = clean.substring(0, clean.length() - 2).trim();
+        } else if (clean.toUpperCase().endsWith(".W")) {
+            forceShort = true;
+            clean = clean.substring(0, clean.length() - 2).trim();
+        }
+
+        if (clean.startsWith("$") || clean.startsWith("0x") || clean.startsWith("0X")) {
+            int addr = encoder.parseLiteral(clean, lineNumber); // ajuste conforme assinatura do seu parseLiteral
+            if (!forceShort && (forceLong || (addr & 0xFFFF_8000) != 0 && (addr & 0xFFFF_8000) != 0xFFFF_8000)) {
+                // Absoluto longo (.L): mode = 111, reg = 001 -> 0b111001 = 0x39
+                extWords.add((addr >>> 16) & 0xFFFF);
+                extWords.add(addr & 0xFFFF);
+                return 0b111_001;
+            } else {
+                // Absoluto curto (.W): mode = 111, reg = 000 -> 0b111000 = 0x38
+                extWords.add(addr & 0xFFFF);
+                return 0b111_000;
+            }
+        }
+
+        // 2. Indireto em registrador: (A0) -> mode = 010, reg = n
+        if (clean.startsWith("(") && clean.endsWith(")")) {
+            String inner = clean.substring(1, clean.length() - 1).trim();
+            int reg = parseAddressRegister(inner, lineNumber);
+            return (0b010 << 3) | (reg & 0x7);
+        }
+
+        // 3. Deslocamento de 16 bits: d16(A0), ex: 4(A0) ou $0004(A0)
+        int openParen = clean.indexOf('(');
+        if (openParen > 0 && clean.endsWith(")")) {
+            String dispStr = clean.substring(0, openParen).trim();
+            String regStr = clean.substring(openParen + 1, clean.length() - 1).trim();
+            int disp = encoder.parseLiteral(dispStr, lineNumber);
+            int reg = parseAddressRegister(regStr, lineNumber);
+            extWords.add(disp & 0xFFFF);
+            return (0b101 << 3) | (reg & 0x7);
+        }
+
+        throw new IllegalArgumentException("Linha " + lineNumber + ": operando <ea> inválido para LEA: " + eaStr);
     }
 
     private void encodeAluTwoOp(ParsedLine line, int baseOp, List<Integer> words) {

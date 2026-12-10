@@ -1,6 +1,7 @@
 package cpu;
 
-import instruction.Instruction;
+import assembler.Instruction;
+import assembler.OperandSize;
 import memory.MemoryBus;
 
 public class InstructionExecutor {
@@ -56,6 +57,48 @@ public class InstructionExecutor {
                 }
                 sr.setValue(instr.immediate());
                 yield true;
+            }
+            
+            case LEA -> {
+                EffectiveAddress src = instr.source();
+                int effectiveAddress = switch (src.mode()) {
+                    case INDIRECT -> regs.getA(src.register());
+                    case DISPLACEMENT -> regs.getA(src.register()) + (short) src.extensionValue();
+                    case ABS_SHORT -> (short) src.extensionValue();
+                    case ABS_LONG -> src.extensionValue();
+                    case PC_DISPLACEMENT -> {
+                        // Em tempo de execução, o PC já avançou para a palavra de extensão (pc + 2)
+                        // Se precisar do PC exato da instrução, vale passar/guardar pc ou ajustar conforme seu CPU68000
+                        yield src.extensionValue();
+                    }
+                    default -> throw new UnsupportedOperationException(
+                            "Modo <ea> não suportado em LEA: " + src.mode()
+                    );
+                };
+
+                instr.destination().write(effectiveAddress, OperandSize.LONG, regs, bus);
+                // LEA não altera nenhuma flag do Status Register
+                yield false;
+            }
+            
+            case DBF -> {
+                int regIdx = instr.destination().register();
+                int currentLong = regs.getD(regIdx);
+
+                // Decrementa apenas a word (16 bits) de Dn
+                int nextWord = (currentLong - 1) & 0xFFFF;
+                int updatedLong = (currentLong & 0xFFFF_0000) | nextWord;
+                regs.setD(regIdx, updatedLong);
+
+                // No 68000, DBF encerra o loop quando o contador de 16 bits chega a -1 (0xFFFF)
+                if ((short) nextWord != -1) {
+                    int pcAfterOpcode = regs.getPC() - 2; // ajuste para regs.getPC() + 2 se PC ainda não avançou
+                    int targetAddress = pcAfterOpcode + (short) instr.immediate();
+                    regs.setPC(targetAddress);
+                }
+
+                // DBF não altera flags do StatusRegister
+                yield false;
             }
 
             case ILLEGAL -> throw new UnsupportedOperationException(

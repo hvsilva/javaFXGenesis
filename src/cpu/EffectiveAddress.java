@@ -1,7 +1,7 @@
 package cpu;
 
-import instruction.AddressingMode;
-import instruction.OperandSize;
+import assembler.AddressingMode;
+import assembler.OperandSize;
 import memory.MemoryBus;
 
 public record EffectiveAddress(

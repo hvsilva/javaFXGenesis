@@ -1,4 +1,4 @@
-package instruction;
+package assembler;
 
 public enum AddressingMode {
     DATA_REG,          // Dn             (mode 000)

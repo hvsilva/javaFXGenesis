@@ -80,7 +80,7 @@ public class StatusRegister {
         setFlag(FLAG_X, borrow);
     }
     
-    public void updateLogicFlags(int result, instruction.OperandSize size) {
+    public void updateLogicFlags(int result, assembler.OperandSize size) {
         int masked = result & size.getMask();
         setFlag(FLAG_N, (masked & size.getSignBit()) != 0);
         setFlag(FLAG_Z, masked == 0);

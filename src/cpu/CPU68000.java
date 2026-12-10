@@ -1,6 +1,6 @@
 package cpu;
 
-import instruction.Instruction;
+import assembler.Instruction;
 import memory.MemoryBus;
 
 public class CPU68000 {

@@ -7,13 +7,14 @@ import java.util.Set;
 import java.util.prefs.Preferences;
 
 import assembler.Assembler68K;
+import assembler.Instruction;
+import assembler.OperandSize;
 import cpu.CPU68000;
 import cpu.InstructionDecoder;
 import cpu.RegisterBank;
 import cpu.StatusRegister;
 import debugger.BinaryLoader;
 import debugger.BinaryLoader.LoadResult;
-import instruction.Instruction;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
@@ -81,29 +82,13 @@ public class DebuggerController {
     
     private static final String PREF_LAST_ROM_DIR = "last_rom_directory";
     private final Preferences prefs = Preferences.userNodeForPackage(DebuggerController.class);
+    
+//    private Assembler68K.AssemblyResult lastAssemblyResult;
+//    private byte[] lastProgramImage; // ou o código/opcodes já gerados na montagem
+    
+    private String lastAssembledSource;
+    private int lastStartAddress = START_ADDRESS;
 
-//    @FXML
-//    public void initialize() {
-//        cmbSyntax.setItems(FXCollections.observableArrayList("Motorola", "MIT"));
-//        cmbSyntax.getSelectionModel().selectFirst();
-//
-//        setupDisassemblyTable();
-//
-//        memory = new Memory(64 * 1024);
-//        cpu = new CPU68000(memory);
-//
-//        // Código inicial já preenchido no editor para teste imediato
-//        txtSourceCode.setText("""
-//                ; Teste básico Motorola 68000
-//                MOVEQ   #10, D0
-//                MOVEQ   #20, D1
-//                ADD.L   D0, D1
-//                SUB.L   D0, D1
-//                STOP    #$2700
-//                """);
-//
-//        handleAssemble();
-//    }
     
     @FXML
     public void initialize() {
@@ -126,38 +111,20 @@ public class DebuggerController {
 
     @FXML
     private void handleAssemble() {
-        try {
-            // 1. Garante que o emulador saiu do "Modo Arquivo Binário" e voltou para o "Modo Editor"
-            loadedBinaryFile = null;
-            currentProgramStart = START_ADDRESS;
+    	String source = txtSourceCode.getText();
+        Assembler68K.AssemblyResult result = assembler.assemble(source, memory, START_ADDRESS);
 
-            // 2. Limpa a área do programa anterior na memória ($000400 a $0004FF)
-            memory.clearRange(START_ADDRESS, START_ADDRESS + 256);
-
-            // 3. Configura os vetores de reset padrão
-            memory.writeLong(0x000000, 0x00202208);
-            memory.writeLong(0x000004, START_ADDRESS);
-
-            // 4. Compila o texto do editor e grava na RAM em $000400
-//            int wordCount = assembler.assembleAndLoad(txtSourceCode.getText(), memory, START_ADDRESS);
-  
-            Assembler68K.AssemblyResult result = assembler.assemble(txtSourceCode.getText(), memory, START_ADDRESS);
-            int wordCount = result.bytesWritten() / 2;
-            
-            loadedInstructionCount = Math.max(wordCount, 6);
-
-            breakpoints.clear();
-            handleReset();
-
-            lblStatusMessage.setText(String.format("Assembled %d words at $%06X", wordCount, START_ADDRESS));
-            lblStatusMessage.setStyle("-fx-text-fill: #1a7f37; -fx-font-weight: bold;");
-
-            // Alterna automaticamente para a aba Program (Disassembly)
-            leftTabPane.getSelectionModel().select(1);
-        } catch (IllegalArgumentException ex) {
-            lblStatusMessage.setText("Syntax Error: " + ex.getMessage());
-            lblStatusMessage.setStyle("-fx-text-fill: #cf222e; -fx-font-weight: bold;");
+        // Substitua 'result == null' pela condição real do seu AssemblyResult (ex: result.startAddress() < 0 ou lista de erros)
+        if (result == null) {
+            return;
         }
+
+        lastAssembledSource = source;
+        lastStartAddress = result.startAddress(); // ou START_ADDRESS, conforme o seu record/classe
+        currentProgramStart = lastStartAddress;
+
+        cpu.reset();
+        refreshUI();
     }
 
     private void setupDisassemblyTable() {
@@ -250,44 +217,27 @@ public class DebuggerController {
 
     @FXML
     private void handleReset() {
-        if (loadedBinaryFile != null) {
-            // Modo Arquivo Binário: recarrega o arquivo original do disco na memória
-            try {
-                LoadResult result = binaryLoader.load(loadedBinaryFile.toPath(), memory, START_ADDRESS);
-                currentProgramStart = result.entryPoint();
-            } catch (IOException ex) {
-                lblStatusMessage.setStyle("-fx-text-fill: #cf222e; -fx-font-weight: bold;");
-                lblStatusMessage.setText("Reset Error: " + ex.getMessage());
-                return;
-            }
-        } else {
-            // Modo Editor: limpa a RAM de trabalho ($000420+) e regrava o código do editor em $000400
-            currentProgramStart = START_ADDRESS;
-            memory.size();
+    	String sourceToLoad = (lastAssembledSource != null) ? lastAssembledSource : txtSourceCode.getText();
+        Assembler68K.AssemblyResult result = assembler.assemble(sourceToLoad, memory, lastStartAddress);
 
-            try {
-                memory.clearRange(START_ADDRESS, 0x000420);
-                memory.writeLong(0x000000, 0x00202208);
-                memory.writeLong(0x000004, START_ADDRESS);
-
-//                int wordCount = assembler.assembleAndLoad(txtSourceCode.getText(), memory, START_ADDRESS);
-                Assembler68K.AssemblyResult result = assembler.assemble(txtSourceCode.getText(), memory, START_ADDRESS);
-                int wordCount = result.bytesWritten() / 2;
-                
-                
-                loadedInstructionCount = Math.max(wordCount, 6);
-            } catch (IllegalArgumentException ignored) {
-                // Mantém o estado atual caso haja erro de sintaxe no editor
-            }
+        if (result != null) {
+            currentProgramStart = result.startAddress(); // ou lastStartAddress
         }
 
         cpu.reset();
-        cpu.getRegisters().setUSP(0x00231390);
-        txtTrace.clear();
-        lblStatusMessage.setStyle("-fx-text-fill: #333333; -fx-font-weight: bold;");
-        lblStatusMessage.setText(String.format("CPU Reset (PC=$%06X)", currentProgramStart));
         refreshUI();
     }
+    
+//    private void applyResetState(Assembler68K.AssemblyResult result) {
+//        currentProgramStart = (result != null) ? result.startAddress() : START_ADDRESS;
+//        cpu.reset();
+//        clearTrace(); // se houver histórico de passos anteriores
+//        refreshUI();
+//    }
+    
+//    private void clearTrace() {
+//        
+//    }
 
     private void refreshUI() {
         RegisterBank regs = cpu.getRegisters();
@@ -423,6 +373,17 @@ public class DebuggerController {
             case SUB_L_DN_TO_DN -> String.format("sub.l   %s, %s", instr.source().toAssembly(instr.size()), instr.destination().toAssembly(instr.size()));
             case STOP -> String.format("stop    #$%04x", instr.immediate());
             case ILLEGAL -> String.format("dc.w    $%04x", instr.opcode());
+            case LEA -> String.format(
+                    "lea     %s, %s",
+                    instr.source().toAssembly(OperandSize.LONG),
+                    instr.destination().toAssembly(OperandSize.LONG)
+            );
+
+            case DBF -> String.format(
+                    "dbf     %s, $%x",
+                    instr.destination().toAssembly(OperandSize.WORD),
+                    (short) instr.immediate()
+            );
         };
     }
 

@@ -1,4 +1,4 @@
-package instruction;
+package assembler;
 
 public enum InstructionType {
     MOVE,
@@ -8,5 +8,7 @@ public enum InstructionType {
     SUB_L_DN_TO_DN,
     NOP,
     STOP,
-    ILLEGAL
+    ILLEGAL,
+    LEA,
+    DBF
 }
