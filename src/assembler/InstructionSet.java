@@ -3,6 +3,7 @@ package assembler;
 import java.util.HashMap;
 import java.util.Map;
 
+import instruction.ADD;
 import instruction.DBF;
 import instruction.LEA;
 import instruction.MOVE;
@@ -26,6 +27,7 @@ public final class InstructionSet {
         register("MOVE", new MOVE());
         register("DBF", new DBF());
         register("DBRA", new DBF()); // apelido padrão do 68000 para DBF
+        register("ADD", new ADD());
     }
 
     public void register(String mnemonic, InstructionEncoder encoder) {
