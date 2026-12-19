@@ -31,6 +31,7 @@ import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.stage.FileChooser;
 import memory.Memory;
+import vdp.Vdp;
 
 public class DebuggerController {
 
@@ -48,9 +49,11 @@ public class DebuggerController {
     @FXML private TableColumn<DisasmRow, String> colAddress;
     @FXML private TableColumn<DisasmRow, String> colData;
     @FXML private TableColumn<DisasmRow, String> colInstruction;
+    @FXML private TableColumn<DisasmRow, String> colOpcode;
+    @FXML private TableColumn<DisasmRow, String> colArgs;
+    @FXML private TableColumn<DisasmRow, String> colMachineCode;    
 
     @FXML private TextArea txtTrace;
-    @FXML private TextArea txtMemoryDump;
 
     @FXML private TextField tfPC, tfIRD, tfIRC, tfISP, tfUSP;
     @FXML private TextField tfD0, tfD1, tfD2, tfD3, tfD4, tfD5, tfD6, tfD7;
@@ -63,33 +66,44 @@ public class DebuggerController {
     @FXML private Button btnReset;
     @FXML private Label lblStatusMessage;
 
+    @FXML private Label lblRomDumpTitle;
+    @FXML private TextArea txtRomDump;
+
+    @FXML private Label lblRamDumpTitle;
+    @FXML private TextArea txtRamDump;
+    
+    @FXML private Label lblVramDumpTitle;
+    @FXML private TextArea txtVramDump;
+
+
+    private static final int ROM_DEFAULT_BASE = 0x000200;
+    private static final int RAM_BASE_ADDRESS = 0x00FF_0000;
+    private static final int RAM_START = 0x00FF_0000;
+    private static final int RAM_END = 0x0100_0000; // Cobre $FF0000..$FFFFFF (64 KB)
+
     private Memory memory;
     private CPU68000 cpu;
-    
-//    private final MiniAssembler assembler = new MiniAssembler();
+    private Vdp vdp;
+
     private Assembler68K assembler = new Assembler68K();
-    
+
     private int loadedInstructionCount = 5;
     private final Set<Integer> breakpoints = new HashSet<>();
     private final ObservableList<DisasmRow> disasmRows = FXCollections.observableArrayList();
-    
- // Campos adicionais na classe DebuggerController:
+
     @FXML private Button btnOpenBinary;
 
     private final BinaryLoader binaryLoader = new BinaryLoader();
     private int currentProgramStart = START_ADDRESS;
-    private File loadedBinaryFile = null;
-    
-    private static final String PREF_LAST_ROM_DIR = "last_rom_directory";
-    private final Preferences prefs = Preferences.userNodeForPackage(DebuggerController.class);
-    
-//    private Assembler68K.AssemblyResult lastAssemblyResult;
-//    private byte[] lastProgramImage; // ou o código/opcodes já gerados na montagem
-    
-    private String lastAssembledSource;
     private int lastStartAddress = START_ADDRESS;
 
-    
+    private static final String PREF_LAST_ROM_DIR = "last_rom_directory";
+    private final Preferences prefs = Preferences.userNodeForPackage(DebuggerController.class);
+
+    private String lastAssembledSource;
+    private File loadedBinaryFile = null;    
+
+
     @FXML
     public void initialize() {
         cmbSyntax.setItems(FXCollections.observableArrayList("Motorola", "MIT"));
@@ -98,15 +112,33 @@ public class DebuggerController {
         setupDisassemblyTable();
 
         memory = new Memory(16 * 1024 * 1024); // 16 MB (espaço completo de 24 bits do 68000)
+        vdp = new Vdp();
+        memory.setVdp(vdp);
         cpu = new CPU68000(memory);
 
-        // Configura apenas os vetores de reset padrão ($000000 = Pilha, $000004 = PC inicial)
-        memory.writeLong(0x000000, 0x0000FF00);
+        prepareWorkRam();
+
+        // Vetores padrão iniciais antes de carregar um binário
+        memory.writeLong(0x000000, 0x00FFE000);
         memory.writeLong(0x000004, START_ADDRESS);
 
         cpu.reset();
         refreshUI();
-        leftTabPane.getSelectionModel().select(0); // Abre direto no Assembly Editor vazio
+        leftTabPane.getSelectionModel().select(0);
+        
+    }
+
+    /**
+     * Zera toda a RAM de trabalho ($FF0000..$FFFFFF) para que dados só apareçam
+     * quando instruções de escrita forem efetivamente executadas.
+     */
+    private void prepareWorkRam() {
+        if (memory != null) {
+            memory.clearRange(RAM_START, RAM_END);
+        }
+        if (vdp != null) {
+            vdp.reset();
+        }
     }
 
     @FXML
@@ -114,24 +146,28 @@ public class DebuggerController {
     	String source = txtSourceCode.getText();
         Assembler68K.AssemblyResult result = assembler.assemble(source, memory, START_ADDRESS);
 
-        // Substitua 'result == null' pela condição real do seu AssemblyResult (ex: result.startAddress() < 0 ou lista de erros)
         if (result == null) {
             return;
         }
 
         lastAssembledSource = source;
-        lastStartAddress = result.startAddress(); // ou START_ADDRESS, conforme o seu record/classe
+        lastStartAddress = result.startAddress();
         currentProgramStart = lastStartAddress;
 
+        // Atualiza a quantidade de linhas exibidas na tabela de Disassembly
+        loadedInstructionCount = Math.max(result.instructionCount(), 16);
+
+        prepareWorkRam();
         cpu.reset();
         refreshUI();
     }
 
     private void setupDisassemblyTable() {
-        colBp.setCellValueFactory(cell -> new SimpleStringProperty(cell.getValue().bpSymbol()));
-        colAddress.setCellValueFactory(cell -> new SimpleStringProperty(cell.getValue().addressHex()));
-        colData.setCellValueFactory(cell -> new SimpleStringProperty(cell.getValue().dataHex()));
-        colInstruction.setCellValueFactory(cell -> new SimpleStringProperty(cell.getValue().instructionText()));
+    	colBp.setCellValueFactory(cell -> new SimpleStringProperty(cell.getValue().bpSymbol()));
+    	colAddress.setCellValueFactory(cell -> new SimpleStringProperty(cell.getValue().addressHex()));
+    	colOpcode.setCellValueFactory(cell -> new SimpleStringProperty(cell.getValue().opcodeText()));
+    	colArgs.setCellValueFactory(cell -> new SimpleStringProperty(cell.getValue().argsText()));
+    	colMachineCode.setCellValueFactory(cell -> new SimpleStringProperty(cell.getValue().machineCodeHex()));
 
         tblDisassembly.setItems(disasmRows);
 
@@ -180,7 +216,7 @@ public class DebuggerController {
         Instruction instr = cpu.step();
 
         if (instr != null) {
-        	txtTrace.appendText(String.format(
+            txtTrace.appendText(String.format(
                     "%06X  %-10s  %-18s | D0=%08X  D1=%08X  D2=%08X  D3=%08X  SR=%04X%n",
                     pcBefore,
                     formatDataWords(pcBefore, instr.byteLength()),
@@ -217,27 +253,10 @@ public class DebuggerController {
 
     @FXML
     private void handleReset() {
-    	String sourceToLoad = (lastAssembledSource != null) ? lastAssembledSource : txtSourceCode.getText();
-        Assembler68K.AssemblyResult result = assembler.assemble(sourceToLoad, memory, lastStartAddress);
-
-        if (result != null) {
-            currentProgramStart = result.startAddress(); // ou lastStartAddress
-        }
-
+        prepareWorkRam();
         cpu.reset();
         refreshUI();
     }
-    
-//    private void applyResetState(Assembler68K.AssemblyResult result) {
-//        currentProgramStart = (result != null) ? result.startAddress() : START_ADDRESS;
-//        cpu.reset();
-//        clearTrace(); // se houver histórico de passos anteriores
-//        refreshUI();
-//    }
-    
-//    private void clearTrace() {
-//        
-//    }
 
     private void refreshUI() {
         RegisterBank regs = cpu.getRegisters();
@@ -291,8 +310,13 @@ public class DebuggerController {
     private void rebuildDisassemblyRows(int currentPc) {
         disasmRows.clear();
         InstructionDecoder decoder = new InstructionDecoder();
-        int addr = currentProgramStart;
 
+        int startAddr = currentProgramStart;
+        if (!cpu.isStopped() && (currentPc < currentProgramStart || currentPc >= currentProgramStart + 512)) {
+            startAddr = currentPc;
+        }
+
+        int addr = startAddr;
         for (int i = 0; i < loadedInstructionCount; i++) {
             Instruction instr = decoder.decode(addr, memory);
             boolean isBp = breakpoints.contains(addr);
@@ -302,8 +326,9 @@ public class DebuggerController {
                     addr,
                     isBp ? "●" : "",
                     String.format("%06X", addr),
-                    formatDataWords(addr, instr.byteLength()),
-                    formatAssembly(instr),
+                    formatOpcode(instr),
+                    formatArgs(instr),
+                    formatMachineCodeBytes(addr, instr.byteLength()),
                     isBp,
                     isCurrent
             ));
@@ -312,18 +337,75 @@ public class DebuggerController {
     }
 
     private void updateMemoryDump() {
-    	int pc = cpu.getRegisters().getPC();
-        if (pc >= currentProgramStart && pc < currentProgramStart + 256) {
-            updateMemoryDump(currentProgramStart); // <-- Chama a nova assinatura aqui
-        } else {
-            updateMemoryDump(pc);                  // <-- Ou aqui, se o PC saltou para longe
-        }
+        refreshMemoryTabs();
+    }
+
+    private void refreshMemoryTabs() {
+        int romBase = (currentProgramStart > 0) ? currentProgramStart : ROM_DEFAULT_BASE;
+        renderHexDump(txtRomDump, lblRomDumpTitle, "Hex Memory ROM Dump", romBase);
+        renderHexDump(txtRamDump, lblRamDumpTitle, "Hex Memory RAM Dump", RAM_BASE_ADDRESS);
+        renderVramDump();
     }
     
-    private void updateMemoryDump(int baseAddress) {
-        int alignedBase = baseAddress & 0x00FF_FFF0; // Alinha em múltiplo de 16 bytes
-        StringBuilder sb = new StringBuilder();
+    private void renderVramDump() {
+        if (txtVramDump == null || vdp == null) {
+            return;
+        }
 
+        byte[] vram = vdp.getVramSnapshot();
+        
+        System.out.printf("[DebuggerController.renderVramDump] vdp=%s vram[0..3]=%02X %02X %02X %02X addrReg=%05X codeReg=%02X%n",
+                vdp,
+                vram[0] & 0xFF, vram[1] & 0xFF, vram[2] & 0xFF, vram[3] & 0xFF,
+                vdp.getAddressRegister(), vdp.getCodeRegister());
+        
+        if (lblVramDumpTitle != null) {
+            lblVramDumpTitle.setText("VDP - VRAM Memory Dump ($0000 - $FFFF)");
+        }
+
+        StringBuilder sb = new StringBuilder();
+        sb.append(String.format(
+                "VDP State -> AutoInc: $%02X (%d) | AddrReg: $%05X | CodeReg: $%02X (0b%s) | Latch2nd: %s%n",
+                vdp.getAutoIncrement() & 0xFF,
+                vdp.getAutoIncrement() & 0xFF,
+                vdp.getAddressRegister() & 0x1FFFF,
+                vdp.getCodeRegister() & 0x3F,
+                String.format("%6s", Integer.toBinaryString(vdp.getCodeRegister() & 0x3F)).replace(' ', '0'),
+                vdp.isControlPendingSecondWord() ? "YES" : "NO"
+        ));
+        sb.append("Addr   +0   +2   +4   +6   +8   +A   +C   +E   | ASCII\n");
+        sb.append("-------------------------------------------------------------\n");
+
+        for (int addr = 0; addr < vram.length; addr += 16) {
+            sb.append(String.format("%04X:  ", addr));
+
+            StringBuilder ascii = new StringBuilder();
+            for (int offset = 0; offset < 16; offset += 2) {
+                int hi = vram[addr + offset] & 0xFF;
+                int lo = vram[addr + offset + 1] & 0xFF;
+                int word = (hi << 8) | lo;
+
+                sb.append(String.format("%04X ", word));
+                ascii.append(hi >= 32 && hi <= 126 ? (char) hi : '.');
+                ascii.append(lo >= 32 && lo <= 126 ? (char) lo : '.');
+            }
+            sb.append(" | ").append(ascii).append("\n");
+        }
+
+        txtVramDump.setText(sb.toString());
+    }
+
+    private void renderHexDump(TextArea targetArea, Label titleLabel, String prefix, int baseAddress) {
+        if (targetArea == null || memory == null) {
+            return;
+        }
+
+        int alignedBase = baseAddress & 0x00FF_FFF0;
+        if (titleLabel != null) {
+            titleLabel.setText(String.format("%s ($%06X)", prefix, alignedBase));
+        }
+
+        StringBuilder sb = new StringBuilder();
         sb.append("Address   +0   +2   +4   +6   +8   +A   +C   +E   | ASCII\n");
         sb.append("--------------------------------------------------------------------\n");
 
@@ -337,7 +419,6 @@ public class DebuggerController {
                 int word = memory.readWord(addr);
                 sb.append(String.format("%04X ", word));
 
-                // Converte os 2 bytes da palavra para caracteres ASCII legíveis
                 int hi = (word >>> 8) & 0xFF;
                 int lo = word & 0xFF;
                 ascii.append(hi >= 32 && hi <= 126 ? (char) hi : '.');
@@ -346,7 +427,7 @@ public class DebuggerController {
             sb.append(" | ").append(ascii).append("\n");
         }
 
-        txtMemoryDump.setText(sb.toString());
+        targetArea.setText(sb.toString());
     }
 
     private String formatDataWords(int addr, int byteLength) {
@@ -378,7 +459,6 @@ public class DebuggerController {
                     instr.source().toAssembly(OperandSize.LONG),
                     instr.destination().toAssembly(OperandSize.LONG)
             );
-
             case DBF -> String.format(
                     "dbf     %s, $%x",
                     instr.destination().toAssembly(OperandSize.WORD),
@@ -388,15 +468,16 @@ public class DebuggerController {
     }
 
     public record DisasmRow(
-            int address,
+    		int address,
             String bpSymbol,
             String addressHex,
-            String dataHex,
-            String instructionText,
+            String opcodeText,
+            String argsText,
+            String machineCodeHex,
             boolean hasBreakpoint,
             boolean isCurrentPc
     ) {}
-    
+
     @FXML
     private void handleOpenBinary() {
         FileChooser fileChooser = new FileChooser();
@@ -406,7 +487,6 @@ public class DebuggerController {
                 new FileChooser.ExtensionFilter("Todos os Arquivos (*.*)", "*.*")
         );
 
-        // Restaura o último diretório utilizado, se ainda existir
         String lastDirPath = prefs.get(PREF_LAST_ROM_DIR, null);
         if (lastDirPath != null) {
             File lastDir = new File(lastDirPath);
@@ -420,7 +500,6 @@ public class DebuggerController {
             return;
         }
 
-        // Memoriza a pasta pai do arquivo selecionado para as próximas execuções
         File parentDir = selectedFile.getParentFile();
         if (parentDir != null && parentDir.isDirectory()) {
             prefs.put(PREF_LAST_ROM_DIR, parentDir.getAbsolutePath());
@@ -430,10 +509,10 @@ public class DebuggerController {
             LoadResult result = binaryLoader.load(selectedFile.toPath(), memory, START_ADDRESS);
             loadedBinaryFile = selectedFile;
             currentProgramStart = result.entryPoint();
-//            loadedInstructionCount = Math.max(result.bytesLoaded() / 2, 16);
-            loadedInstructionCount = Math.min(Math.max(result.bytesLoaded() / 2, 16), 256);	
+            loadedInstructionCount = Math.min(Math.max(result.bytesLoaded() / 2, 16), 256);
 
             breakpoints.clear();
+            prepareWorkRam();
             cpu.reset();
             txtTrace.clear();
             txtSourceCode.setText(String.format(
@@ -458,5 +537,47 @@ public class DebuggerController {
             lblStatusMessage.setStyle("-fx-text-fill: #cf222e; -fx-font-weight: bold;");
             lblStatusMessage.setText("Load Error: " + ex.getMessage());
         }
+    }
+    
+    private String formatMachineCodeBytes(int addr, int byteLength) {
+        StringBuilder sb = new StringBuilder();
+        for (int offset = 0; offset < byteLength; offset++) {
+            if (offset > 0) sb.append(" ");
+            sb.append(String.format("%02X", memory.readByte(addr + offset)));
+        }
+        return sb.toString();
+    }
+
+    private String formatOpcode(Instruction instr) {
+        String suffix = switch (instr.size()) {
+            case BYTE -> ".b";
+            case WORD -> ".w";
+            case LONG -> ".l";
+        };
+        return switch (instr.type()) {
+            case NOP -> "NOP";
+            case MOVEQ -> "MOVEQ";
+            case MOVE -> "MOVE" + suffix.toUpperCase();
+            case MOVEA -> "MOVEA" + suffix.toUpperCase();
+            case ADD_L_DN_TO_DN -> "ADD.L";
+            case SUB_L_DN_TO_DN -> "SUB.L";
+            case STOP -> "STOP";
+            case ILLEGAL -> "DC.W";
+            case LEA -> "LEA";
+            case DBF -> "DBF";
+        };
+    }
+
+    private String formatArgs(Instruction instr) {
+        return switch (instr.type()) {
+            case NOP -> "";
+            case MOVEQ -> String.format("#$%08X, %s", instr.immediate(), instr.destination().toAssembly(OperandSize.LONG));
+            case MOVE, MOVEA -> String.format("%s, %s", instr.source().toAssembly(instr.size()), instr.destination().toAssembly(instr.size()));
+            case ADD_L_DN_TO_DN, SUB_L_DN_TO_DN -> String.format("%s, %s", instr.source().toAssembly(OperandSize.LONG), instr.destination().toAssembly(OperandSize.LONG));
+            case STOP -> String.format("#$%04X", instr.immediate() & 0xFFFF);
+            case ILLEGAL -> String.format("$%04X", instr.opcode() & 0xFFFF);
+            case LEA -> String.format("%s, %s", instr.source().toAssembly(OperandSize.LONG), instr.destination().toAssembly(OperandSize.LONG));
+            case DBF -> String.format("%s, $%04X", instr.destination().toAssembly(OperandSize.WORD), instr.immediate() & 0xFFFF);
+        };
     }
 }

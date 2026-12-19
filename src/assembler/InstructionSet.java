@@ -22,9 +22,11 @@ public final class InstructionSet {
     private void registerDefaults() {
         register("NOP", new NOP());
         register("STOP", new STOP());
-        register("MOVEQ", new MOVEQ());
-        register("LEA", new LEA());
+        
         register("MOVE", new MOVE());
+        register("MOVEQ", new MOVEQ());
+        
+        register("LEA", new LEA());
         register("DBF", new DBF());
         register("DBRA", new DBF()); // apelido padrão do 68000 para DBF
         register("ADD", new ADD());
