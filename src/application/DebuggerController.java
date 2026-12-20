@@ -9,7 +9,6 @@ import java.util.prefs.Preferences;
 import assembler.Assembler68K;
 import assembler.Instruction;
 import assembler.OperandSize;
-import cpu.CPU68000;
 import cpu.InstructionDecoder;
 import cpu.RegisterBank;
 import cpu.StatusRegister;
@@ -30,7 +29,6 @@ import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.stage.FileChooser;
-import memory.Memory;
 import vdp.Vdp;
 
 public class DebuggerController {
@@ -81,9 +79,11 @@ public class DebuggerController {
     private static final int RAM_START = 0x00FF_0000;
     private static final int RAM_END = 0x0100_0000; // Cobre $FF0000..$FFFFFF (64 KB)
 
-    private Memory memory;
-    private CPU68000 cpu;
-    private Vdp vdp;
+//    private Memory memory;
+//    private CPU68000 cpu;
+//    private Vdp vdp;
+    
+    private EmulatorMachine machine;
 
     private Assembler68K assembler = new Assembler68K();
 
@@ -103,48 +103,31 @@ public class DebuggerController {
     private String lastAssembledSource;
     private File loadedBinaryFile = null;    
 
+    
+	@FXML
+	public void initialize() {
+		cmbSyntax.setItems(FXCollections.observableArrayList("Motorola", "MIT"));
 
-    @FXML
-    public void initialize() {
-        cmbSyntax.setItems(FXCollections.observableArrayList("Motorola", "MIT"));
-        cmbSyntax.getSelectionModel().selectFirst();
+		cmbSyntax.getSelectionModel().selectFirst();
 
-        setupDisassemblyTable();
+		setupDisassemblyTable();
 
-        memory = new Memory(16 * 1024 * 1024); // 16 MB (espaço completo de 24 bits do 68000)
-        vdp = new Vdp();
-        memory.setVdp(vdp);
-        cpu = new CPU68000(memory);
+		// A máquina monta e conecta todos os componentes.
+		machine = new EmulatorMachine();
 
-        prepareWorkRam();
+		// Inicializa a máquina com os vetores padrão.
+		machine.initialize(0x00FFE000, START_ADDRESS);
 
-        // Vetores padrão iniciais antes de carregar um binário
-        memory.writeLong(0x000000, 0x00FFE000);
-        memory.writeLong(0x000004, START_ADDRESS);
+		refreshUI();
 
-        cpu.reset();
-        refreshUI();
-        leftTabPane.getSelectionModel().select(0);
-        
-    }
+		leftTabPane.getSelectionModel().select(0);
 
-    /**
-     * Zera toda a RAM de trabalho ($FF0000..$FFFFFF) para que dados só apareçam
-     * quando instruções de escrita forem efetivamente executadas.
-     */
-    private void prepareWorkRam() {
-        if (memory != null) {
-            memory.clearRange(RAM_START, RAM_END);
-        }
-        if (vdp != null) {
-            vdp.reset();
-        }
-    }
+	}
 
     @FXML
     private void handleAssemble() {
     	String source = txtSourceCode.getText();
-        Assembler68K.AssemblyResult result = assembler.assemble(source, memory, START_ADDRESS);
+		Assembler68K.AssemblyResult result = assembler.assemble(source, machine.getMemory(), START_ADDRESS);
 
         if (result == null) {
             return;
@@ -157,8 +140,8 @@ public class DebuggerController {
         // Atualiza a quantidade de linhas exibidas na tabela de Disassembly
         loadedInstructionCount = Math.max(result.instructionCount(), 16);
 
-        prepareWorkRam();
-        cpu.reset();
+        machine.prepareWorkRam();
+        machine.resetCpu();
         refreshUI();
     }
 
@@ -208,64 +191,74 @@ public class DebuggerController {
 
     @FXML
     private void handleStep() {
-        if (cpu.isStopped()) {
-            return;
-        }
+    	 if (machine.getCpu().isStopped()) {
+    	        return;
+    	    }
 
-        int pcBefore = cpu.getRegisters().getPC();
-        Instruction instr = cpu.step();
+    	    int pcBefore = machine.getCpu().getRegisters().getPC();
 
-        if (instr != null) {
-            txtTrace.appendText(String.format(
-                    "%06X  %-10s  %-18s | D0=%08X  D1=%08X  D2=%08X  D3=%08X  SR=%04X%n",
-                    pcBefore,
-                    formatDataWords(pcBefore, instr.byteLength()),
-                    formatAssembly(instr),
-                    cpu.getRegisters().getD(0),
-                    cpu.getRegisters().getD(1),
-                    cpu.getRegisters().getD(2),
-                    cpu.getRegisters().getD(3),
-                    cpu.getStatusRegister().getValue()
-            ));
-        }
+    	    Instruction instr = machine.getCpu().step();
 
-        lblStatusMessage.setStyle("-fx-text-fill: #333333; -fx-font-weight: bold;");
-        lblStatusMessage.setText(cpu.isStopped() ? "CPU Halted (STOP)" : "Single step executed");
-        refreshUI();
+    	    if (instr != null) {
+
+    	        txtTrace.appendText(String.format(
+    	                "%06X  %-10s  %-18s | D0=%08X  D1=%08X  D2=%08X  D3=%08X  SR=%04X%n",
+    	                pcBefore,
+    	                formatDataWords(pcBefore, instr.byteLength()),
+    	                formatAssembly(instr),
+    	                machine.getCpu().getRegisters().getD(0),
+    	                machine.getCpu().getRegisters().getD(1),
+    	                machine.getCpu().getRegisters().getD(2),
+    	                machine.getCpu().getRegisters().getD(3),
+    	                machine.getCpu().getStatusRegister().getValue()
+    	        ));
+    	    }
+
+			lblStatusMessage.setStyle("-fx-text-fill: #333333; -fx-font-weight: bold;");
+			lblStatusMessage.setText(machine.getCpu().isStopped() ? "CPU Halted (STOP)" : "Single step executed");
+
+    	    refreshUI();
     }
 
-    @FXML
-    private void handleRun() {
-        int safetyLimit = 500;
-        int steps = 0;
+	@FXML
+	private void handleRun() {
+		int safetyLimit = 500;
+		int steps = 0;
 
-        while (!cpu.isStopped() && steps < safetyLimit) {
-            if (steps > 0 && breakpoints.contains(cpu.getRegisters().getPC())) {
-                lblStatusMessage.setStyle("-fx-text-fill: #cf222e; -fx-font-weight: bold;");
-                lblStatusMessage.setText(String.format("Breakpoint reached at $%06X", cpu.getRegisters().getPC()));
-                refreshUI();
-                return;
-            }
-            handleStep();
-            steps++;
-        }
-    }
+		while (!machine.getCpu().isStopped() && steps < safetyLimit) {
+
+			int pc = machine.getCpu().getRegisters().getPC();
+
+			if (steps > 0 && breakpoints.contains(pc)) {
+
+				lblStatusMessage.setStyle("-fx-text-fill: #cf222e; -fx-font-weight: bold;");
+
+				lblStatusMessage.setText(String.format("Breakpoint reached at $%06X", pc));
+
+				refreshUI();
+				return;
+			}
+
+			handleStep();
+			steps++;
+		}
+	}
 
     @FXML
     private void handleReset() {
-        prepareWorkRam();
-        cpu.reset();
+        machine.prepareWorkRam();
+        machine.resetCpu();
         refreshUI();
     }
 
     private void refreshUI() {
-        RegisterBank regs = cpu.getRegisters();
-        StatusRegister sr = cpu.getStatusRegister();
+    	RegisterBank regs = machine.getCpu().getRegisters();
+    	StatusRegister sr = machine.getCpu().getStatusRegister();
         int pc = regs.getPC();
 
         tfPC.setText(String.format("%08X", pc));
-        tfIRD.setText(String.format("%04X", memory.readWord(pc)));
-        tfIRC.setText(String.format("%04X", memory.readWord(pc + 2)));
+        tfIRD.setText(String.format("%04X", machine.getMemory().readWord(pc)));
+        tfIRC.setText(String.format("%04X", machine.getMemory().readWord(pc + 2)));
         tfISP.setText(String.format("%08X", regs.getSSP()));
         tfUSP.setText(String.format("%08X", regs.getUSP()));
 
@@ -298,10 +291,10 @@ public class DebuggerController {
         cbZ.setSelected(sr.isFlagSet(StatusRegister.FLAG_Z));
         cbV.setSelected(sr.isFlagSet(StatusRegister.FLAG_V));
         cbC.setSelected(sr.isFlagSet(StatusRegister.FLAG_C));
-        cbHlt.setSelected(cpu.isStopped());
+        cbHlt.setSelected(machine.getCpu().isStopped());
 
-        btnStep.setDisable(cpu.isStopped());
-        btnRun.setDisable(cpu.isStopped());
+        btnStep.setDisable(machine.getCpu().isStopped());
+        btnRun.setDisable(machine.getCpu().isStopped());
 
         rebuildDisassemblyRows(pc);
         updateMemoryDump();
@@ -312,15 +305,15 @@ public class DebuggerController {
         InstructionDecoder decoder = new InstructionDecoder();
 
         int startAddr = currentProgramStart;
-        if (!cpu.isStopped() && (currentPc < currentProgramStart || currentPc >= currentProgramStart + 512)) {
+        if (!machine.getCpu().isStopped() && (currentPc < currentProgramStart || currentPc >= currentProgramStart + 512)) {
             startAddr = currentPc;
         }
 
         int addr = startAddr;
         for (int i = 0; i < loadedInstructionCount; i++) {
-            Instruction instr = decoder.decode(addr, memory);
+			Instruction instr = decoder.decode(addr, machine.getMemory());
             boolean isBp = breakpoints.contains(addr);
-            boolean isCurrent = (addr == currentPc && !cpu.isStopped());
+            boolean isCurrent = (addr == currentPc && !machine.getCpu().isStopped());
 
             disasmRows.add(new DisasmRow(
                     addr,
@@ -348,9 +341,11 @@ public class DebuggerController {
     }
     
     private void renderVramDump() {
-        if (txtVramDump == null || vdp == null) {
+        if (txtVramDump == null) {
             return;
         }
+
+        Vdp vdp = machine.getVdp();
 
         byte[] vram = vdp.getVramSnapshot();
         
@@ -396,7 +391,7 @@ public class DebuggerController {
     }
 
     private void renderHexDump(TextArea targetArea, Label titleLabel, String prefix, int baseAddress) {
-        if (targetArea == null || memory == null) {
+        if (targetArea == null) {
             return;
         }
 
@@ -416,7 +411,7 @@ public class DebuggerController {
             StringBuilder ascii = new StringBuilder();
             for (int offset = 0; offset < 16; offset += 2) {
                 int addr = (rowAddr + offset) & 0x00FF_FFFF;
-                int word = memory.readWord(addr);
+                int word = machine.getMemory().readWord(addr);
                 sb.append(String.format("%04X ", word));
 
                 int hi = (word >>> 8) & 0xFF;
@@ -434,7 +429,7 @@ public class DebuggerController {
         StringBuilder sb = new StringBuilder();
         for (int offset = 0; offset < byteLength; offset += 2) {
             if (offset > 0) sb.append(" ");
-            sb.append(String.format("%04X", memory.readWord(addr + offset)));
+            sb.append(String.format("%04X", machine.getMemory().readWord(addr + offset)));
         }
         return sb.toString();
     }
@@ -506,14 +501,14 @@ public class DebuggerController {
         }
 
         try {
-            LoadResult result = binaryLoader.load(selectedFile.toPath(), memory, START_ADDRESS);
+			LoadResult result = binaryLoader.load(selectedFile.toPath(), machine.getMemory(), START_ADDRESS);
             loadedBinaryFile = selectedFile;
             currentProgramStart = result.entryPoint();
             loadedInstructionCount = Math.min(Math.max(result.bytesLoaded() / 2, 16), 256);
 
             breakpoints.clear();
-            prepareWorkRam();
-            cpu.reset();
+            machine.prepareWorkRam();
+            machine.resetCpu();
             txtTrace.clear();
             txtSourceCode.setText(String.format(
                     "; ROM / Binário carregado: %s (%d bytes)%n; Endereço base: $%06X | Entry Point (PC): $%06X%n",
@@ -543,7 +538,7 @@ public class DebuggerController {
         StringBuilder sb = new StringBuilder();
         for (int offset = 0; offset < byteLength; offset++) {
             if (offset > 0) sb.append(" ");
-            sb.append(String.format("%02X", memory.readByte(addr + offset)));
+            sb.append(String.format("%02X", machine.getMemory().readByte(addr + offset)));
         }
         return sb.toString();
     }

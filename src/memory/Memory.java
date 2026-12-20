@@ -1,111 +1,162 @@
 package memory;
 
-import vdp.Vdp; // ajuste o pacote conforme a localização do seu Vdp
-
+import vdp.Vdp;
 
 public class Memory implements MemoryBus {
-	
-    private static final int ADDRESS_MASK = 0x00FF_FFFF; // Barramento de 24 bits (16 MB)
-    private final byte[] data;
-    private Vdp vdp;
 
-    public Memory(int sizeInBytes) {
-        this.data = new byte[sizeInBytes];
-    }
+	private static final int ADDRESS_MASK = 0x00FF_FFFF;
 
-    public void setVdp(Vdp vdp) {
-        this.vdp = vdp;
-    }
+	private final Ram ram;
+	private final AddressDecoder decoder;
 
-    public Vdp getVdp() {
-        return vdp;
-    }
+	private Vdp vdp;
 
-    @Override
-    public int readByte(int address) {
-        int masked = address & ADDRESS_MASK;
-        if (vdp != null && isVdpAddress(masked)) {
-            int word = vdp.readPort(masked);
-            // Em Big Endian: endereço par = byte alto, endereço ímpar = byte baixo
-            return ((masked & 1) == 0) ? ((word >>> 8) & 0xFF) : (word & 0xFF);
-        }
-        return data[masked] & 0xFF;
-    }
+	public Memory(int sizeInBytes) {
+	    this(new Ram(sizeInBytes), null);
+	}
 
-    @Override
-    public int readWord(int address) {
-        int masked = address & ADDRESS_MASK;
-        if (vdp != null && isVdpAddress(masked)) {
-            return vdp.readPort(masked) & 0xFFFF;
-        }
-        int next = (masked + 1) & ADDRESS_MASK;
-        // Big Endian: byte mais significativo no endereço menor
-        return ((data[masked] & 0xFF) << 8) | (data[next] & 0xFF);
-    }
+	public Memory(Ram ram, Vdp vdp) {
+	    this.ram = java.util.Objects.requireNonNull(ram);
+	    this.vdp = vdp;
+	    this.decoder = new AddressDecoder();
+	}
 
-    @Override
-    public int readLong(int address) {
-        int hi = readWord(address) & 0xFFFF;
-        int lo = readWord((address + 2) & ADDRESS_MASK) & 0xFFFF;
-        return (hi << 16) | lo;
-    }
+	// =====================================================
+	// Configuração dos dispositivos
+	// =====================================================
+	public void setVdp(Vdp vdp) {
+		this.vdp = vdp;
+	}
 
-    @Override
-    public void writeByte(int address, int value) {
-        int masked = address & ADDRESS_MASK;
-        if (vdp != null && isVdpAddress(masked)) {
-            int byteVal = value & 0xFF;
-            // Se escrever byte isolado em porta de 16 bits, replica ou monta word conforme a linha
-            int wordVal = ((masked & 1) == 0) ? ((byteVal << 8) | byteVal) : ((byteVal << 8) | byteVal);
-            vdp.writePort(masked, wordVal);
-            return;
-        }
-        data[masked] = (byte) (value & 0xFF);
-    }
+	public Vdp getVdp() {
+		return vdp;
+	}
 
-    @Override
-    public void writeWord(int address, int value) {
-    	
-        int masked = address & ADDRESS_MASK;
-        int word = value & 0xFFFF;
+	// =====================================================
+	// Leitura
+	// =====================================================
+	@Override
+	public int readByte(int address) {
 
-        if (vdp != null && isVdpAddress(masked)) {        	
-            System.out.printf("[Memory.writeWord] addr=%06X port=%02X val=%04X%n",  masked, masked & 0x1E, word);                   
-            vdp.writePort(masked, word);
-            return;
-        }
+		int masked = normalizeAddress(address);
 
-        int next = (masked + 1) & ADDRESS_MASK;
-        data[masked] = (byte) ((word >>> 8) & 0xFF);
-        data[next] = (byte) (word & 0xFF);
-    }
+		if (decoder.isVdpAddress(masked)) {
+			throw new UnsupportedOperationException("Leitura de byte no VDP ainda não implementada.");
+		}
 
-    @Override
-    public void writeLong(int address, int value) {
-        writeWord(address, (value >>> 16) & 0xFFFF);
-        writeWord((address + 2) & ADDRESS_MASK, value & 0xFFFF);
-    }
+		return ram.readByte(masked);
+	}
 
-    public void loadWords(int startAddress, int... words) {
-        int addr = startAddress;
-        for (int word : words) {
-            writeWord(addr, word);
-            addr += 2;
-        }
-    }
+	@Override
+	public int readWord(int address) {
 
-    public void clearRange(int startAddress, int endAddress) {
-        for (int addr = startAddress; addr < endAddress; addr++) {
-            writeByte(addr, 0x00);
-        }
-    }
+		int masked = normalizeAddress(address);
 
-    public int size() {
-        return data.length;
-    }
+		validateAlignment(masked);
 
-    private static boolean isVdpAddress(int address) {
-        int addr = address & ADDRESS_MASK;
-        return addr >= 0xC00000 && addr <= 0xC0001F;
-    }
+		if (decoder.isVdpAddress(masked)) {
+			return requireVdp().readPort(masked) & 0xFFFF;
+		}
+
+		return ram.readWord(masked);
+	}
+
+	@Override
+	public int readLong(int address) {
+
+		int masked = normalizeAddress(address);
+
+		validateAlignment(masked);
+
+		int high = readWord(masked);
+
+		int low = readWord(normalizeAddress(masked + 2));
+
+		return (high << 16) | low;
+	}
+
+	// =====================================================
+	// Escrita
+	// =====================================================
+	@Override
+	public void writeByte(int address, int value) {
+
+		int masked = normalizeAddress(address);
+
+		if (decoder.isVdpAddress(masked)) {
+			throw new UnsupportedOperationException("Escrita de byte no VDP ainda não implementada.");
+		}
+
+		ram.writeByte(masked, value);
+	}
+
+	@Override
+	public void writeWord(int address, int value) {
+
+		int masked = normalizeAddress(address);
+
+		validateAlignment(masked);
+
+		if (decoder.isVdpAddress(masked)) {
+			requireVdp().writePort(masked, value);
+			return;
+		}
+
+		ram.writeWord(masked, value);
+	}
+
+	@Override
+	public void writeLong(int address, int value) {
+
+		int masked = normalizeAddress(address);
+
+		validateAlignment(masked);
+
+		writeWord(masked, value >>> 16);
+
+		writeWord(normalizeAddress(masked + 2), value);
+	}
+
+	// =====================================================
+	// Operações auxiliares
+	// =====================================================
+	public void loadWords(int startAddress, int... words) {
+
+		int address = normalizeAddress(startAddress);
+
+		for (int word : words) {
+
+			writeWord(address, word);
+
+			address = normalizeAddress(address + 2);
+		}
+	}
+
+	public void clearRange(int startAddress, int endAddress) {
+		ram.clearRange(startAddress, endAddress);
+	}
+
+	public int size() {
+		return ram.size();
+	}
+
+	// =====================================================
+	// Validações
+	// =====================================================
+	private int normalizeAddress(int address) {
+		return address & ADDRESS_MASK;
+	}
+
+	private void validateAlignment(int address) {
+		if ((address & 1) != 0) {
+			throw new AddressErrorException(address);
+		}
+	}
+
+	private Vdp requireVdp() {
+		if (vdp == null) {
+			throw new IllegalStateException("VDP não foi conectado à memória.");
+		}
+		return vdp;
+	}
 }

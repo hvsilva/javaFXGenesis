@@ -120,12 +120,27 @@ public class Vdp {
         System.out.printf("[Vdp.writePort] addr=%06X port=%02X val=%04X%n", address, address & 0x1E, value & 0xFFFF);
         
         int port = address & 0x1E;
-        if (port == 0x00 || port == 0x02) {
+        
+        switch (port) {
+
+        case 0x00:
+        case 0x02:
             writeDataWord(value);
-        } else if (port == 0x04 || port == 0x06) {
+            break;
+
+        case 0x04:
+        case 0x06:
             writeControlWord(value);
-        }
-    }
+            break;
+
+        default:
+            System.out.printf(
+                "[Vdp.writePort] Porta desconhecida: %06X%n",
+                address
+			);
+		}
+
+	}
 
     public int readPort(int address) {
     	int port = address & 0x1E;
