@@ -1,151 +1,179 @@
+
 package cpu;
 
 import assembler.AddressingMode;
 import assembler.OperandSize;
 import memory.MemoryBus;
 
-public record EffectiveAddress(
-        AddressingMode mode,
-        int register,
-        int extensionValue
-) {
-    /**
-     * Calcula quantos bytes extras (palavras de extensão) esse modo ocupa após o opcode.
-     */
+public record EffectiveAddress(AddressingMode mode, int register, int extensionValue, int extensionAddress) {
+
+	// Mantém compatibilidade com os construtores existentes.
+	public EffectiveAddress(AddressingMode mode, int register, int extensionValue) {
+		this(mode, register, extensionValue, 0);
+	}
+
+	/**
+	 * Calcula quantos bytes extras o modo de endereçamento ocupa.
+	 */
 	public int extensionBytes(OperandSize size) {
-        return switch (mode) {
-            case DATA_REG, ADDR_REG, INDIRECT, POST_INCREMENT, PRE_DECREMENT -> 0;
-            case DISPLACEMENT, INDEXED, ABS_SHORT, PC_DISPLACEMENT, PC_INDEXED -> 2;
-            case ABS_LONG -> 4;
-            case IMMEDIATE -> (size == OperandSize.LONG) ? 4 : 2;
-        };
-    }
+		return switch (mode) {
+		case DATA_REG, ADDR_REG, INDIRECT, POST_INCREMENT, PRE_DECREMENT -> 0;
+		case DISPLACEMENT, INDEXED, ABS_SHORT, PC_DISPLACEMENT, PC_INDEXED -> 2;
+		case ABS_LONG -> 4;
+		case IMMEDIATE -> size == OperandSize.LONG ? 4 : 2;
+		};
+	}
 
-    /**
-     * Lê o valor do operando a partir do registrador ou da memória.
-     */
-    public int read(OperandSize size, RegisterBank regs, MemoryBus bus) {
-        return switch (mode) {
-            case DATA_REG -> regs.getD(register) & size.getMask();
-            case ADDR_REG -> regs.getA(register) & size.getMask();
-            case IMMEDIATE -> extensionValue & size.getMask();
+	/**
+	 * Calcula o endereço efetivo.
+	 */
+	public int calculateAddress(RegisterBank regs) {
+		return switch (mode) {
+		case INDIRECT, POST_INCREMENT -> regs.getA(register);
+		case PRE_DECREMENT -> regs.getA(register);
+		case DISPLACEMENT -> regs.getA(register) + (short) extensionValue;
+		case INDEXED -> regs.getA(register) + calculateIndex(regs);
+		case ABS_SHORT -> (short) extensionValue;
+		case ABS_LONG -> extensionValue;
+		case PC_DISPLACEMENT -> extensionAddress + (short) extensionValue;
+		case PC_INDEXED -> extensionAddress + calculateIndex(regs);
+		default -> throw new UnsupportedOperationException("Modo sem endereço efetivo: " + mode);
+		};
+	}
 
-            case INDIRECT -> readFromMemory(regs.getA(register), size, bus);
-            
+	/**
+	 * Calcula o valor do registrador de índice.
+	 */
+	private int calculateIndex(RegisterBank regs) {
+		boolean addressRegister = (extensionValue & 0x8000) != 0;
+		int registerNumber = (extensionValue >>> 12) & 0x7;
+		boolean longIndex = (extensionValue & 0x0800) != 0;
 
-            case POST_INCREMENT -> {
-                int addr = regs.getA(register);
-                int val = readFromMemory(addr, size, bus);
-                regs.setA(register, addr + stepFor(register, size));
-                yield val;
-            }
+		int indexValue = addressRegister ? regs.getA(registerNumber) : regs.getD(registerNumber);
 
-            case PRE_DECREMENT -> {
-                int addr = regs.getA(register) - stepFor(register, size);
-                regs.setA(register, addr);
-                yield readFromMemory(addr, size, bus);
-            }
+		if (!longIndex) {
+			indexValue = (short) indexValue;
+		}
 
-            case DISPLACEMENT -> {
-                int addr = regs.getA(register) + (short) extensionValue;
-                yield readFromMemory(addr, size, bus);
-            }
+		int displacement = (byte) extensionValue;
 
-            case ABS_SHORT -> readFromMemory((short) extensionValue, size, bus);
-            case ABS_LONG -> readFromMemory(extensionValue, size, bus);
-		default -> throw new IllegalArgumentException("Unexpected value: " + mode);
-        };
-    }
+		return indexValue + displacement;
+	}
 
-    /**
-     * Escreve o valor resultante no registrador de destino ou no endereço de memória efetivo.
-     */
-    public void write(int value, OperandSize size, RegisterBank regs, MemoryBus bus) {
-        int masked = value & size.getMask();
+	/**
+	 * Lê o operando.
+	 */
+	public int read(OperandSize size, RegisterBank regs, MemoryBus bus) {
+		return switch (mode) {
+		case DATA_REG -> regs.getD(register) & size.getMask();
+		case ADDR_REG -> regs.getA(register) & size.getMask();
+		case IMMEDIATE -> extensionValue & size.getMask();
+		case INDIRECT -> readFromMemory(calculateAddress(regs), size, bus);
+		case POST_INCREMENT -> {
+			int address = regs.getA(register);
+			int value = readFromMemory(address, size, bus);
+			regs.setA(register, address + stepFor(register, size));
+			yield value;
+		}
 
-        switch (mode) {
-            case DATA_REG -> {
-                int current = regs.getD(register);
-                int updated = switch (size) {
-                    case BYTE -> (current & 0xFFFF_FF00) | masked;
-                    case WORD -> (current & 0xFFFF_0000) | masked;
-                    case LONG -> masked;
-                };
-                regs.setD(register, updated);
-            }
-            case ADDR_REG -> {
-                // MOVEA faz extensão de sinal de 16 para 32 bits quando tamanho é WORD
-                int extended = (size == OperandSize.WORD) ? (short) masked : masked;
-                regs.setA(register, extended);
-            }
-            case INDIRECT -> writeToMemory(regs.getA(register), masked, size, bus);
+		case PRE_DECREMENT -> {
+			int address = regs.getA(register) - stepFor(register, size);
+			regs.setA(register, address);
+			yield readFromMemory(address, size, bus);
+		}
 
-            case POST_INCREMENT -> {
-                int addr = regs.getA(register);
-                writeToMemory(addr, masked, size, bus);
-                regs.setA(register, addr + stepFor(register, size));
-            }
+		case DISPLACEMENT, INDEXED, ABS_SHORT, ABS_LONG, PC_DISPLACEMENT, PC_INDEXED ->
+			readFromMemory(calculateAddress(regs), size, bus);
+		};
+	}
 
-            case PRE_DECREMENT -> {
-                int addr = regs.getA(register) - stepFor(register, size);
-                regs.setA(register, addr);
-                writeToMemory(addr, masked, size, bus);
-            }
+	/**
+	 * Escreve o resultado no destino.
+	 */
+	public void write(int value, OperandSize size, RegisterBank regs, MemoryBus bus) {
+		int masked = value & size.getMask();
 
-            case DISPLACEMENT -> {
-                int addr = regs.getA(register) + (short) extensionValue;
-                writeToMemory(addr, masked, size, bus);
-            }
+		switch (mode) {
+		case DATA_REG -> {
+			int current = regs.getD(register);
 
-            case ABS_SHORT -> writeToMemory((short) extensionValue, masked, size, bus);
-            case ABS_LONG -> writeToMemory(extensionValue, masked, size, bus);
+			int updated = switch (size) {
+			case BYTE -> (current & 0xFFFFFF00) | masked;
+			case WORD -> (current & 0xFFFF0000) | masked;
+			case LONG -> masked;
+			};
 
-            case IMMEDIATE -> throw new IllegalStateException("Não é possível escrever em modo Imediato.");
-		default -> throw new IllegalArgumentException("Unexpected value: " + mode);
-        }
-    }
+			regs.setD(register, updated);
+		}
 
-    private int stepFor(int reg, OperandSize size) {
-        // No 68000, o ponteiro de pilha (A7) sempre avança/recua no mínimo 2 bytes para manter alinhamento par
-        if (reg == 7 && size == OperandSize.BYTE) {
-            return 2;
-        }
-        return size.getBytes();
-    }
+		case ADDR_REG -> {
+			int extended = size == OperandSize.WORD ? (short) masked : masked;
+			regs.setA(register, extended);
+		}
 
-    private int readFromMemory(int address, OperandSize size, MemoryBus bus) {
-        return switch (size) {
-            case BYTE -> bus.readByte(address);
-            case WORD -> bus.readWord(address);
-            case LONG -> bus.readLong(address);
-        };
-    }
+		case INDIRECT -> writeToMemory(calculateAddress(regs), masked, size, bus);
 
-    private void writeToMemory(int address, int value, OperandSize size, MemoryBus bus) {
-        switch (size) {
-            case BYTE -> bus.writeByte(address, value);
-            case WORD -> bus.writeWord(address, value);
-            case LONG -> bus.writeLong(address, value);
-        }
-    }
+		case POST_INCREMENT -> {
+			int address = regs.getA(register);
+			writeToMemory(address, masked, size, bus);
+			regs.setA(register, address + stepFor(register, size));
+		}
 
-    public String toAssembly(OperandSize size) {
-        return switch (mode) {
-            case DATA_REG -> "D" + register;
-            case ADDR_REG -> "A" + register;
-            case INDIRECT -> "(A" + register + ")";
-            case POST_INCREMENT -> "(A" + register + ")+";
-            case PRE_DECREMENT -> "-(A" + register + ")";
-            case DISPLACEMENT -> String.format("$%x(A%d)", (short) extensionValue, register);
-            case ABS_SHORT -> String.format("($%04x).W", extensionValue & 0xFFFF);
-            case ABS_LONG -> String.format("($%06x).L", extensionValue & 0x00FF_FFFF);
-            case INDEXED -> String.format("$%02x(A%d,Xn)", extensionValue & 0xFF, register);
-            case PC_DISPLACEMENT -> String.format("$%x(PC)", (short) extensionValue);
-            case PC_INDEXED -> String.format("$%02x(PC,Xn)", extensionValue & 0xFF);
-            case IMMEDIATE -> (size == OperandSize.LONG)
-                    ? String.format("#$%x", extensionValue)
-                    : String.format("#$%x", extensionValue & 0xFFFF);
-            
-        };
-    }
+		case PRE_DECREMENT -> {
+			int address = regs.getA(register) - stepFor(register, size);
+			regs.setA(register, address);
+			writeToMemory(address, masked, size, bus);
+		}
+
+		case DISPLACEMENT, INDEXED, ABS_SHORT, ABS_LONG -> writeToMemory(calculateAddress(regs), masked, size, bus);
+
+		case PC_DISPLACEMENT, PC_INDEXED ->
+			throw new IllegalStateException("Endereçamento relativo ao PC não pode ser destino.");
+
+		case IMMEDIATE -> throw new IllegalStateException("Não é possível escrever em modo imediato.");
+		}
+	}
+
+	private int stepFor(int reg, OperandSize size) {
+		if (reg == 7 && size == OperandSize.BYTE) {
+			return 2;
+		}
+
+		return size.getBytes();
+	}
+
+	private int readFromMemory(int address, OperandSize size, MemoryBus bus) {
+		return switch (size) {
+		case BYTE -> bus.readByte(address);
+		case WORD -> bus.readWord(address);
+		case LONG -> bus.readLong(address);
+		};
+	}
+
+	private void writeToMemory(int address, int value, OperandSize size, MemoryBus bus) {
+		switch (size) {
+		case BYTE -> bus.writeByte(address, value);
+		case WORD -> bus.writeWord(address, value);
+		case LONG -> bus.writeLong(address, value);
+		}
+	}
+
+	public String toAssembly(OperandSize size) {
+		return switch (mode) {
+		case DATA_REG -> "D" + register;
+		case ADDR_REG -> "A" + register;
+		case INDIRECT -> "(A" + register + ")";
+		case POST_INCREMENT -> "(A" + register + ")+";
+		case PRE_DECREMENT -> "-(A" + register + ")";
+
+		case DISPLACEMENT -> String.format("$%x(A%d)", (short) extensionValue, register);
+		case ABS_SHORT -> String.format("($%04x).W", extensionValue & 0xFFFF);
+		case ABS_LONG -> String.format("($%06x).L", extensionValue & 0x00FFFFFF);
+		case INDEXED -> String.format("$%02x(A%d,Xn)", extensionValue & 0xFF, register);
+		case PC_DISPLACEMENT -> String.format("$%x(PC)", (short) extensionValue);
+		case PC_INDEXED -> String.format("$%02x(PC,Xn)", extensionValue & 0xFF);
+		case IMMEDIATE -> size == OperandSize.LONG ? String.format("#$%x", extensionValue)
+				: String.format("#$%x", extensionValue & 0xFFFF);
+		};
+	}
 }

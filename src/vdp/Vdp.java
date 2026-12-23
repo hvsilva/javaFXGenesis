@@ -51,12 +51,16 @@ public class Vdp {
         controlPendingSecondWord = false;
 
         int low14 = firstControlWord & 0x3FFF;
-        int high2 = (secondControlWord >> 14) & 0x0003;
-        addressRegister = (high2 << 14) | low14;
+        int high3 = secondControlWord & 0x0007;
+
+        addressRegister = (high3 << 14) | low14;
 
         int cdLow2 = (firstControlWord >> 14) & 0x0003;
-        int cdHigh4 = secondControlWord & 0x000F;
+        int cdHigh4 = (secondControlWord >> 2) & 0x000F;
+
         codeRegister = (cdHigh4 << 2) | cdLow2;
+        
+        
         
         System.out.printf("[Vdp.writeControlWord] 1st=%04X 2nd=%04X -> addrReg=%05X codeReg=%02X autoInc=%d%n",
                 firstControlWord, secondControlWord, addressRegister, codeRegister, autoIncrement);

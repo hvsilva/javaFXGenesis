@@ -124,26 +124,30 @@ public class DebuggerController {
 
 	}
 
-    @FXML
-    private void handleAssemble() {
-    	String source = txtSourceCode.getText();
-		Assembler68K.AssemblyResult result = assembler.assemble(source, machine.getMemory(), START_ADDRESS);
+	@FXML
+	private void handleAssemble() {
+		String source = txtSourceCode.getText();
 
-        if (result == null) {
-            return;
-        }
+		try {
 
-        lastAssembledSource = source;
-        lastStartAddress = result.startAddress();
-        currentProgramStart = lastStartAddress;
+			machine.prepareWorkRam();
 
-        // Atualiza a quantidade de linhas exibidas na tabela de Disassembly
-        loadedInstructionCount = Math.max(result.instructionCount(), 16);
+			Assembler68K.AssemblyResult result = assembler.assemble(source, machine.getMemory(), START_ADDRESS);
 
-        machine.prepareWorkRam();
-        machine.resetCpu();
-        refreshUI();
-    }
+			lastAssembledSource = source;
+			lastStartAddress = result.startAddress();
+			currentProgramStart = lastStartAddress;
+
+			loadedInstructionCount = Math.max(result.instructionCount(), 16);
+
+			machine.initialize(0x00FFE000, START_ADDRESS);
+
+			refreshUI();
+
+		} catch (IllegalArgumentException | UnsupportedOperationException e) {
+			lblStatusMessage.setText(e.getMessage());
+		}
+	}
 
     private void setupDisassemblyTable() {
     	colBp.setCellValueFactory(cell -> new SimpleStringProperty(cell.getValue().bpSymbol()));

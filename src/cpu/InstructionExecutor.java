@@ -61,23 +61,14 @@ public class InstructionExecutor {
             
             case LEA -> {
                 EffectiveAddress src = instr.source();
-                int effectiveAddress = switch (src.mode()) {
-                    case INDIRECT -> regs.getA(src.register());
-                    case DISPLACEMENT -> regs.getA(src.register()) + (short) src.extensionValue();
-                    case ABS_SHORT -> (short) src.extensionValue();
-                    case ABS_LONG -> src.extensionValue();
-                    case PC_DISPLACEMENT -> {
-                        // Em tempo de execução, o PC já avançou para a palavra de extensão (pc + 2)
-                        // Se precisar do PC exato da instrução, vale passar/guardar pc ou ajustar conforme seu CPU68000
-                        yield src.extensionValue();
-                    }
-                    default -> throw new UnsupportedOperationException(
-                            "Modo <ea> não suportado em LEA: " + src.mode()
-                    );
-                };
-
-                instr.destination().write(effectiveAddress, OperandSize.LONG, regs, bus);
-                // LEA não altera nenhuma flag do Status Register
+                int effectiveAddress = src.calculateAddress(regs);
+                instr.destination().write(
+                    effectiveAddress,
+                    OperandSize.LONG,
+                    regs,
+                    bus
+                );
+                // LEA não altera as flags do Status Register.
                 yield false;
             }
             
