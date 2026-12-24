@@ -4,7 +4,7 @@ package application;
 import java.util.Objects;
 
 import cpu.CPU68000;
-import memory.Memory;
+import memory.MemoryController;
 import memory.Ram;
 import memory.Rom;
 import vdp.Vdp;
@@ -24,7 +24,7 @@ public final class EmulatorMachine {
     private final Ram ram;
     private final Rom rom;
     private final Vdp vdp;
-    private final Memory memory;
+    private final MemoryController memory;
     private final CPU68000 cpu;
 
     // =====================================================
@@ -69,7 +69,7 @@ public final class EmulatorMachine {
         this.vdp = new Vdp();
 
         // 4. Conecta os dispositivos ao barramento
-        this.memory = new Memory(ram, rom, vdp);
+        this.memory = new MemoryController(ram, rom, vdp);
 
         // 5. Cria a CPU conectada ao barramento
         this.cpu = new CPU68000(memory);
@@ -91,7 +91,7 @@ public final class EmulatorMachine {
         return vdp;
     }
 
-    public Memory getMemory() {
+    public MemoryController getMemory() {
         return memory;
     }
 

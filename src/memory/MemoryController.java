@@ -5,7 +5,7 @@ import java.util.Objects;
 
 import vdp.Vdp;
 
-public class Memory implements MemoryBus {
+public class MemoryController implements MemoryBus {
 
 	private static final int ADDRESS_MASK = 0x00FF_FFFF;
 
@@ -15,15 +15,15 @@ public class Memory implements MemoryBus {
 	private Rom rom;
 	private Vdp vdp;
 
-	public Memory(int sizeInBytes) {
+	public MemoryController(int sizeInBytes) {
 		this(new Ram(sizeInBytes), null, null);
 	}
 
-	public Memory(Ram ram, Vdp vdp) {
+	public MemoryController(Ram ram, Vdp vdp) {
 		this(ram, null, vdp);
 	}
 
-	public Memory(Ram ram, Rom rom, Vdp vdp) {
+	public MemoryController(Ram ram, Rom rom, Vdp vdp) {
 
 		this.ram = Objects.requireNonNull(ram);
 		this.rom = rom;

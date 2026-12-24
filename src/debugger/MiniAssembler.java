@@ -4,11 +4,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 import assembler.OperandSize;
-import memory.Memory;
+import memory.MemoryController;
 
 public class MiniAssembler {
 
-    public int assembleAndLoad(String sourceCode, Memory memory, int startAddress) {
+    public int assembleAndLoad(String sourceCode, MemoryController memory, int startAddress) {
         List<Integer> words = new ArrayList<>();
         String[] lines = sourceCode.split("\\R");
 
