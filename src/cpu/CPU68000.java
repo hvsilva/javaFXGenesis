@@ -29,6 +29,22 @@ public class CPU68000 {
         registers.setPC(bus.readLong(0x000004));
         stopped = false;
     }
+    
+
+    /**
+     * Inicializa a CPU para executar um programa Assembly carregado na RAM.
+     *
+     * Diferentemente do reset tradicional, não consulta os vetores da ROM.
+     */
+    public void initializeAssembly(int initialStackPointer, int initialProgramCounter) {
+        statusRegister.setValue(0x2700);
+
+        registers.setSSP(initialStackPointer);
+        registers.setPC(initialProgramCounter);
+
+        stopped = false;
+    }
+
 
     /**
      * Executa um ciclo completo: Fetch -> Decode -> Advance PC -> Execute.
