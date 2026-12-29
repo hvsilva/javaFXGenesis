@@ -63,6 +63,9 @@ public class DebuggerController {
 	private TableColumn<DisasmRow, String> colArgs;
 	@FXML
 	private TableColumn<DisasmRow, String> colMachineCode;
+	@FXML 
+	private TableColumn<DisasmRow, String> colBinary;
+	
 
 	@FXML
 	private TextArea txtTrace;
@@ -171,7 +174,8 @@ public class DebuggerController {
 
 			currentProgramStart = lastStartAddress;
 
-			loadedInstructionCount = Math.max(result.instructionCount(), 16);
+//			loadedInstructionCount = Math.max(result.instructionCount(), 16);
+			loadedInstructionCount = result.instructionCount();
 
 			// Atualiza a interface após a montagem.
 			refreshUI();
@@ -187,6 +191,7 @@ public class DebuggerController {
 		colOpcode.setCellValueFactory(cell -> new SimpleStringProperty(cell.getValue().opcodeText()));
 		colArgs.setCellValueFactory(cell -> new SimpleStringProperty(cell.getValue().argsText()));
 		colMachineCode.setCellValueFactory(cell -> new SimpleStringProperty(cell.getValue().machineCodeHex()));
+		colBinary.setCellValueFactory(cell -> new SimpleStringProperty(cell.getValue().binaryText()));    // Exibe a representação binária dos opcodes.
 
 		tblDisassembly.setItems(disasmRows);
 
@@ -346,8 +351,17 @@ public class DebuggerController {
 			boolean isBp = breakpoints.contains(addr);
 			boolean isCurrent = (addr == currentPc && !machine.getCpu().isStopped());
 
-			disasmRows.add(new DisasmRow(addr, isBp ? "●" : "", String.format("%06X", addr), formatOpcode(instr),
-					formatArgs(instr), formatMachineCodeBytes(addr, instr.byteLength()), isBp, isCurrent));
+			disasmRows.add(new DisasmRow(
+			        addr,
+			        isBp ? "●" : "",
+			        String.format("%06X", addr),
+			        formatOpcode(instr),
+			        formatArgs(instr),
+			        formatMachineCodeBytes(addr, instr.byteLength()),
+			        formatBinary(addr, instr.byteLength()),
+			        isBp,
+			        isCurrent
+			));
 			addr += instr.byteLength();
 		}
 	}
@@ -486,9 +500,50 @@ public class DebuggerController {
 				(short) instr.immediate());
 		};
 	}
+	
+	/**
+	 * Converte os bytes de uma instrução em representação binária.
+	 *
+	 * Cada grupo de quatro bits representa um dígito hexadecimal.
+	 * Cada palavra de 16 bits é separada por um espaço.
+	 */
+	private String formatBinary(int addr, int byteLength) {
 
-	public record DisasmRow(int address, String bpSymbol, String addressHex, String opcodeText, String argsText,
-			String machineCodeHex, boolean hasBreakpoint, boolean isCurrentPc) {
+	    StringBuilder sb = new StringBuilder();
+
+	    for (int offset = 0; offset < byteLength; offset += 2) {
+
+	        if (offset > 0) {
+	            sb.append(" | ");
+	        }
+
+	        int word = machine.getMemory().readWord(addr + offset);
+
+	        String binary = String.format("%16s", Integer.toBinaryString(word & 0xFFFF)).replace(' ', '0');	               
+
+	        for (int i = 0; i < binary.length(); i += 4) {
+
+	            if (i > 0) {
+	                sb.append(" ");
+	            }
+
+	            sb.append(binary, i, i + 4);
+	        }
+	    }
+
+	    return sb.toString();
+	}
+
+	public record DisasmRow(
+	        int address,
+	        String bpSymbol,
+	        String addressHex,
+	        String opcodeText,
+	        String argsText,
+	        String machineCodeHex,
+	        String binaryText,
+	        boolean hasBreakpoint,
+	        boolean isCurrentPc) {
 	}
 
 	@FXML

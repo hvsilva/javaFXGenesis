@@ -42,17 +42,9 @@ public final class EmulatorMachine {
     /**
      * Cria uma máquina para executar um cartucho.
      */
-    public EmulatorMachine(byte[] romImage) {
-
-        this(
-            new Rom(
-                Objects.requireNonNull(
-                    romImage,
-                    "A imagem da ROM não pode ser nula."
-                )
-            )
-        );
-    }
+	public EmulatorMachine(byte[] romImage) {
+		this(new Rom(Objects.requireNonNull(romImage, "A imagem da ROM não pode ser nula.")));
+	}
 
     /**
      * Construtor interno compartilhado pelos dois modos.
@@ -142,9 +134,7 @@ public final class EmulatorMachine {
     // =====================================================
 
     public void prepareWorkRam() {
-
         memory.clearRange(RAM_START, RAM_END);
-
         vdp.reset();
     }
 

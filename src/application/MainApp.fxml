@@ -21,7 +21,7 @@
 <?import javafx.scene.layout.VBox?>
 <?import javafx.scene.text.Font?>
 
-<BorderPane prefHeight="660.0" prefWidth="1080.0"
+<BorderPane prefHeight="660.0" prefWidth="1090.0"
 	style="-fx-background-color: #ececec;"
 	xmlns="http://javafx.com/javafx/17" xmlns:fx="http://javafx.com/fxml/1"
 	fx:controller="application.DebuggerController">
@@ -90,20 +90,21 @@
 																	</children>
 																</HBox>
 
-														        <TableView fx:id="tblDisassembly"
-																           style="-fx-font-family: 'Consolas'; -fx-font-size: 12.5px;"
-																           VBox.vgrow="ALWAYS">
-																    <columnResizePolicy>
-																        <TableView fx:constant="CONSTRAINED_RESIZE_POLICY" />
-																    </columnResizePolicy>
-																    <columns>
-																        <TableColumn fx:id="colBp" minWidth="32.0" prefWidth="36.0" maxWidth="45.0" sortable="false" text="BP" />
-																        <TableColumn fx:id="colAddress" minWidth="75.0" prefWidth="82.0" maxWidth="95.0" sortable="false" text="Address" />
-																        <TableColumn fx:id="colOpcode" minWidth="72.0" prefWidth="82.0" maxWidth="105.0" sortable="false" text="Opcode" />
-																        <TableColumn fx:id="colArgs" minWidth="185.0" prefWidth="215.0" sortable="false" text="Args" />
-																        <TableColumn fx:id="colMachineCode" minWidth="115.0" prefWidth="135.0" maxWidth="170.0" sortable="false" text="Machine Code" />
-																    </columns>
-																</TableView>
+														   <TableView fx:id="tblDisassembly"
+															           style="-fx-font-family: 'Consolas'; -fx-font-size: 12.5px;"
+															           VBox.vgrow="ALWAYS">
+															    <columnResizePolicy>
+															        <TableView fx:constant="CONSTRAINED_RESIZE_POLICY" />
+															    </columnResizePolicy>
+															    <columns>
+															        <TableColumn fx:id="colBp" minWidth="32.0" prefWidth="36.0" maxWidth="45.0" sortable="false" text="BP" />
+															        <TableColumn fx:id="colAddress" minWidth="72.0" prefWidth="80.0" maxWidth="92.0" sortable="false" text="Address" />
+															        <TableColumn fx:id="colOpcode" minWidth="70.0" prefWidth="80.0" maxWidth="95.0" sortable="false" text="Opcode" />
+															        <TableColumn fx:id="colArgs" minWidth="130.0" prefWidth="155.0" sortable="false" text="Args" />
+															        <TableColumn fx:id="colMachineCode" minWidth="105.0" prefWidth="125.0" maxWidth="150.0" sortable="false" text="Machine Code" />
+															        <TableColumn fx:id="colBinary" minWidth="260.0" prefWidth="340.0" sortable="false" text="Binary" />
+															    </columns>
+															</TableView>
 
 															</children>
 														</VBox>
