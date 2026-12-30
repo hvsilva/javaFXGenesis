@@ -42,27 +42,26 @@ import assembler.ParsedLine;
 //V - Always cleared.
 //C - Always cleared.
 public final class MOVEQ implements InstructionEncoder {
-    @Override
-    public List<Integer> encode(ParsedLine line, int pc, Map<String, Integer> labels, boolean pass1) {
-        OperandUtils.requireOperands(line, 2);
-        String immStr = line.operands().get(0).trim();
-        String dstStr = line.operands().get(1).trim();
 
-        if (!immStr.startsWith("#")) {
-            throw new IllegalArgumentException(
-                "Linha " + line.lineNumber() + ": MOVEQ exige imediato na origem (ex: MOVEQ #10, D0)"
-            );
-        }
+	@Override
+	public List<Integer> encode(ParsedLine line, int pc, Map<String, Integer> labels, boolean pass1) {
+		OperandUtils.requireOperands(line, 2);
+		String immStr = line.operands().get(0).trim();
+		String dstStr = line.operands().get(1).trim();
 
-        int data = OperandUtils.parseLiteral(immStr.substring(1), line.lineNumber());
-        if (data < -128 || data > 127) {
-            throw new IllegalArgumentException(
-                "Linha " + line.lineNumber() + ": MOVEQ imediato fora da faixa de 8 bits (-128..127): " + data
-            );
-        }
+		if (!immStr.startsWith("#")) {
+			throw new IllegalArgumentException(
+					"Linha " + line.lineNumber() + ": MOVEQ exige imediato na origem (ex: MOVEQ #10, D0)");
+		}
 
-        int dn = OperandUtils.parseDataRegister(dstStr, line.lineNumber());
-        int opcode = 0x7000 | ((dn & 0x7) << 9) | (data & 0xFF);
-        return List.of(opcode);
-    }
+		int data = OperandUtils.parseLiteral(immStr.substring(1), line.lineNumber());
+		if (data < -128 || data > 127) {
+			throw new IllegalArgumentException(
+					"Linha " + line.lineNumber() + ": MOVEQ imediato fora da faixa de 8 bits (-128..127): " + data);
+		}
+
+		int dn = OperandUtils.parseDataRegister(dstStr, line.lineNumber());
+		int opcode = 0x7000 | ((dn & 0x7) << 9) | (data & 0xFF);
+		return List.of(opcode);
+	}
 }

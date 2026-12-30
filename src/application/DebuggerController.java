@@ -166,7 +166,7 @@ public class DebuggerController {
 
 			// Monta o Assembly e grava os opcodes na RAM.
 			Assembler68K.AssemblyResult result = assembler.assemble(source, machine.getMemory(),
-					EmulatorMachine.PROGRAM_START);
+					EmulatorMachine.PROGRAM_START);					
 
 			lastAssembledSource = source;
 
