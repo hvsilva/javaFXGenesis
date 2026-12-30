@@ -267,7 +267,6 @@ public class DebuggerController {
 			if (steps > 0 && breakpoints.contains(pc)) {
 
 				lblStatusMessage.setStyle("-fx-text-fill: #cf222e; -fx-font-weight: bold;");
-
 				lblStatusMessage.setText(String.format("Breakpoint reached at $%06X", pc));
 
 				refreshUI();
